@@ -157,6 +157,16 @@ fn collect(
     true
 }
 
+fn position_count(entries: &[Entry], position: &str) -> usize {
+    entries
+        .iter()
+        .map(|e| {
+            usize::from(e.type_ == "track" && e.position.trim().eq_ignore_ascii_case(position))
+                + position_count(&e.sub_tracks, position)
+        })
+        .sum()
+}
+
 fn lookup(
     req: Request,
     search: Search,
@@ -200,7 +210,7 @@ fn lookup(
             return write(out, "Discogs", "ambiguous", vec![]);
         }
         if let Some(hit) = matches.pop() {
-            if result.is_some() {
+            if result.is_some() || position_count(&release.tracklist, &hit.position) != 1 {
                 return write(out, "Discogs", "ambiguous", vec![]);
             }
             let label = match release.labels.as_slice() {
@@ -349,6 +359,15 @@ mod tests {
             "ambiguous"
         );
     }
+    #[test]
+    fn shared_track_position_cannot_identify_a_single_credit() {
+        let mut r = release(33);
+        r["tracklist"].as_array_mut().unwrap().push(json!({
+            "type_":"track","title":"Another song","position":"A1"
+        }));
+        assert_eq!(run_fixture(&[r], 1).0["status"], "ambiguous");
+    }
+
     #[test]
     fn incomplete_search_never_fetches_a_release_and_editions_do_not_cross_match() {
         let r = release(1);

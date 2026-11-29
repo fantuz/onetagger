@@ -130,7 +130,11 @@ fn search_query<'a>(
     ]
 }
 
-pub fn run(store: Storefront, input: impl Read, output: impl Write) -> Result<()> {
+pub fn run(input: impl Read, output: impl Write) -> Result<()> {
+    run_in(Storefront::Us, input, output)
+}
+
+pub fn run_in(store: Storefront, input: impl Read, output: impl Write) -> Result<()> {
     let input = request(input)?;
     let mut api = ITunes {
         client: client_builder()

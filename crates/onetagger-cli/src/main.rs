@@ -70,8 +70,8 @@ fn main() {
             use onetagger_platforms::itunes::lookup::Storefront;
             let result = match provider {
                 LookupProvider::Musicbrainz => onetagger_platforms::musicbrainz::lookup::run(input, output),
-                LookupProvider::Itunes => onetagger_platforms::itunes::lookup::run(Storefront::Us, input, output),
-                LookupProvider::ItunesGb => onetagger_platforms::itunes::lookup::run(Storefront::Gb, input, output),
+                LookupProvider::Itunes => onetagger_platforms::itunes::lookup::run(input, output),
+                LookupProvider::ItunesGb => onetagger_platforms::itunes::lookup::run_in(Storefront::Gb, input, output),
                 LookupProvider::Discogs => onetagger_platforms::discogs::lookup::run(input, output),
                 LookupProvider::Deezer => onetagger_platforms::deezer::lookup::run(input, output),
             };
