@@ -4,7 +4,7 @@ use std::process::{Command, Stdio};
 #[test]
 fn lookup_rejects_file_arguments_and_creates_no_user_profile_on_invalid_input() {
     let root = tempfile::tempdir().unwrap();
-    for provider in [None, Some("musicbrainz"), Some("itunes"), Some("deezer")] {
+    for provider in [None, Some("musicbrainz"), Some("itunes"), Some("itunes-gb"), Some("deezer"), Some("discogs")] {
         let mut args = vec!["lookup", "--json"];
         if let Some(provider) = provider {
             args.extend(["--provider", provider]);

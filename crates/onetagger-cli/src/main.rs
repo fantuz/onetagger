@@ -59,9 +59,12 @@ fn main() {
     match &action {
         Actions::Lookup { provider, .. } => {
             let (input, output) = (std::io::stdin().lock(), std::io::stdout().lock());
+            use onetagger_platforms::itunes::lookup::Storefront;
             let result = match provider {
                 LookupProvider::Musicbrainz => onetagger_platforms::musicbrainz::lookup::run(input, output),
-                LookupProvider::Itunes => onetagger_platforms::itunes::lookup::run(input, output),
+                LookupProvider::Itunes => onetagger_platforms::itunes::lookup::run(Storefront::Us, input, output),
+                LookupProvider::ItunesGb => onetagger_platforms::itunes::lookup::run(Storefront::Gb, input, output),
+                LookupProvider::Discogs => onetagger_platforms::discogs::lookup::run(input, output),
                 LookupProvider::Deezer => onetagger_platforms::deezer::lookup::run(input, output),
             };
             if let Err(error) = result {
@@ -220,7 +223,9 @@ struct Cli {
 enum LookupProvider {
     Musicbrainz,
     Itunes,
+    ItunesGb,
     Deezer,
+    Discogs,
 }
 
 #[derive(Subcommand, Debug, Clone)]
