@@ -1,5 +1,16 @@
 ## Unreleased (fantuz fork)
 
+## 2.5.0 — 2026-11-29
+
+### Catalog lookup for DJ libraries
+
+- Applications can run `onetagger-cli lookup-providers --json` to discover which services the installed CLI supports and whether a Discogs token is configured. Discovery runs offline.
+- Choose `--provider itunes-gb` for UK song genres. The existing `itunes` selector uses the US storefront. Results identify the storefront, song and release.
+- Choose `--provider discogs` for release genres, styles and label. Set `ONETAGGER_DISCOGS_TOKEN` before launching the calling application. OneTagger checks the credited artist, full mix title and track position. Multiple plausible editions are reported as ambiguous.
+- Catalog HTTPS requests can verify managed networks through the operating system’s trusted certificate authorities. On Linux, the packaged recordbox review and the new CLI retrieved a UK song genre and saved its source separately from the library’s own genre.
+
+[Catalog lookup guide](https://github.com/fantuz/onetagger/blob/v2.5.0/docs/provider-api-capabilities.md) · [Changes since v2.4.0](https://github.com/fantuz/onetagger/compare/v2.4.0...v2.5.0)
+
 ## 2.4.0 — 2026-11-28
 
 ### Read-only catalog lookup

@@ -196,6 +196,8 @@ fn lookup(
         title,
         genres,
         genre_scope: "release",
+        styles: Vec::new(),
+        track_position: String::new(),
         label: release
             .label
             .filter(|name| valid_text(name) && name.trim().len() <= 128)

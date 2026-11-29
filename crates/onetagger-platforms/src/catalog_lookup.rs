@@ -51,6 +51,10 @@ pub(crate) struct Candidate {
     pub artist: String,
     pub title: String,
     pub genres: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub styles: Vec<String>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub track_position: String,
     pub genre_scope: &'static str,
     pub label: String,
 }

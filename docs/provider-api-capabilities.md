@@ -105,7 +105,7 @@ currently requests, not a guarantee about every API a provider operates.
 
 ## Recording metadata for related-track software
 
-`onetagger-cli lookup --json` reads a single UTF-8 JSON object from standard input until EOF. Its default service is MusicBrainz. Pass `--provider itunes` or `--provider deezer` to send the same artist and full track title to that catalog instead. The command runs without an audio file, account or OneTagger profile. For example, from a POSIX shell:
+`onetagger-cli lookup --json` reads a single UTF-8 JSON object from standard input until EOF. Its default service is MusicBrainz. Choose a catalog with `--provider`. MusicBrainz, `itunes` (US), `itunes-gb` (UK) and `deezer` support lookups without an account. Discogs requires a personal API token. Each lookup runs without an audio file or OneTagger profile. For example, from a POSIX shell:
 
 ```sh
 printf '%s\n' '{"artist":"Kraftwerk","title":"Numbers"}' | onetagger-cli lookup --json
@@ -133,6 +133,17 @@ A successful request prints one JSON object. MusicBrainz keeps the original sche
 
 These two services use schema 2. Each matched candidate carries the catalog’s own `track_id`, `release_id`, `artist`, `title`, `genres`, `genre_scope` and `label`. IDs are positive decimal strings. Apple uses `track` scope and an empty label. Deezer uses `release` scope. A release genre may describe a compilation more broadly than an individual track. Neither service supplies a style through this operation. An ambiguous search or an unconfirmed edition returns an empty candidates array. A successful identification can still have no usable tags.
 
-Each invocation queries one service. Callers can retain evidence separately by catalog and continue with another selected service after exit code 3. Submit lookups serially and respect cooldowns. MusicBrainz's recording IDs and the numeric identifiers from the two stores belong to different catalogs. The command never opens audio, artwork or previews. On a managed network using its own TLS issuer, the CLI can report an untrusted certificate even when a browser can reach the catalog. The terminal error includes the cause of a failed connection.
+Each invocation queries one service. Callers can retain evidence separately by catalog and continue with another selected service after exit code 3. Submit lookups serially and respect cooldowns. MusicBrainz's recording IDs and the numeric identifiers from the two stores belong to different catalogs. The command never opens audio, artwork or previews. Catalog HTTPS requests verify the server certificate using the bundled public roots and the operating system’s trusted certificate authorities. This supports managed networks whose issuer is installed in the system trust store. The terminal error includes the cause of a failed connection.
 
 [Apple iTunes Search API](https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/) · [Deezer API](https://developers.deezer.com/api)
+
+
+### UK storefront and Discogs release evidence
+
+Run `onetagger-cli lookup-providers --json` to list the installed lookup adapters. The offline schema 1 response has a `providers` array containing each CLI `id` and a local `configured` boolean. A configured credential still needs to be accepted by the provider.
+
+Use `--provider itunes-gb` to search songs in the UK storefront. The schema 2 provider name is `iTunes GB`. The US storefront keeps the original `iTunes` name. Both storefronts use Apple's request allowance.
+
+Use `--provider discogs` with a personal Discogs token in the `ONETAGGER_DISCOGS_TOKEN` environment variable. The CLI reads the token for this invocation and sends it in the authorization header to the Discogs API. The search sends the artist and full track title. It checks up to three release tracklists. A complete search and a single exact artist, edition title and track position are required. Compilations need a credited track artist. Broad searches and conflicting editions return `ambiguous` without tags.
+
+A Discogs schema 2 match has `provider="Discogs"`, a numeric `release_id`, and a `track_position` such as `B2`. Discogs identifies the track by position on that release, so `track_id` is empty. Genres, styles and the single identifiable label describe the release. [Discogs API documentation](https://www.discogs.com/developers/#page:database)

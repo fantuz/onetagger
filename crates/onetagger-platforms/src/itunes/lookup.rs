@@ -11,6 +11,28 @@ use std::time::Duration;
 
 const LIMIT: usize = 25;
 
+#[derive(Clone, Copy)]
+pub enum Storefront {
+    Us,
+    Gb,
+}
+
+impl Storefront {
+    fn country(self) -> &'static str {
+        match self {
+            Self::Us => "US",
+            Self::Gb => "GB",
+        }
+    }
+
+    fn provider(self) -> &'static str {
+        match self {
+            Self::Us => "iTunes",
+            Self::Gb => "iTunes GB",
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Page {
@@ -49,25 +71,25 @@ impl<'a> Song<'a> {
     }
 }
 
-fn lookup(input: Request, output: impl Write, bytes: &[u8]) -> Result<()> {
+fn lookup(store: Storefront, input: Request, output: impl Write, bytes: &[u8]) -> Result<()> {
     let page: Page =
         serde_json::from_slice(bytes).map_err(|_| anyhow!("Invalid iTunes search result"))?;
     // resultCount is the returned count, not a reliable total of all matching songs.
     // A full page offers no evidence that an exact edition is unique.
     if page.results.len() >= LIMIT || page.results.len() != page.result_count {
-        return write(output, "iTunes", "ambiguous", vec![]);
+        return write(output, store.provider(), "ambiguous", vec![]);
     }
 
     let artist = identity(&input.artist);
     let title = identity(&input.title);
     let songs: Vec<_> = page.results.iter().filter_map(Song::from_row).collect();
     let Some(found) = songs.iter().find(|song| song.matches(&artist, &title)) else {
-        return write(output, "iTunes", "no_match", vec![]);
+        return write(output, store.provider(), "no_match", vec![]);
     };
     // An exact song without both IDs can be another edition. It belongs in the
     // uniqueness check even though it cannot supply a usable result.
     let Some((track_id, release_id)) = found.ids else {
-        return write(output, "iTunes", "ambiguous", vec![]);
+        return write(output, store.provider(), "ambiguous", vec![]);
     };
     let genre = found.genre.map(identity);
     for song in &songs {
@@ -76,7 +98,7 @@ fn lookup(input: Request, output: impl Write, bytes: &[u8]) -> Result<()> {
             || (song.ids.is_some_and(|(id, _)| id == track_id)
                 && (!exact || song.ids != found.ids || song.genre.map(identity) != genre))
         {
-            return write(output, "iTunes", "ambiguous", vec![]);
+            return write(output, store.provider(), "ambiguous", vec![]);
         }
     }
 
@@ -87,22 +109,32 @@ fn lookup(input: Request, output: impl Write, bytes: &[u8]) -> Result<()> {
         title: found.title.to_owned(),
         genres: found.genre.into_iter().map(str::to_owned).collect(),
         genre_scope: "track",
+        styles: Vec::new(),
+        track_position: String::new(),
         label: String::new(),
     };
-    write(output, "iTunes", "matched", vec![candidate])
+    write(output, store.provider(), "matched", vec![candidate])
 }
 
-fn search_query<'a>(term: &'a str, limit: &'a str) -> [(&'static str, &'a str); 5] {
+fn search_query<'a>(
+    store: Storefront,
+    term: &'a str,
+    limit: &'a str,
+) -> [(&'static str, &'a str); 5] {
     [
         ("term", term),
         ("media", "music"),
         ("entity", "song"),
-        ("country", "US"),
+        ("country", store.country()),
         ("limit", limit),
     ]
 }
 
 pub fn run(input: impl Read, output: impl Write) -> Result<()> {
+    run_in(Storefront::Us, input, output)
+}
+
+pub fn run_in(store: Storefront, input: impl Read, output: impl Write) -> Result<()> {
     let input = request(input)?;
     let mut api = ITunes {
         client: client_builder()
@@ -116,7 +148,7 @@ pub fn run(input: impl Read, output: impl Write) -> Result<()> {
     // A single CLI request starts a fresh process-local pacer. Space sequential
     // CLI invocations at the provider's 20 requests/minute budget as well.
     std::thread::sleep(Duration::from_secs(3));
-    let response = api.get("/search", &search_query(&term, &LIMIT.to_string()))?;
+    let response = api.get("/search", &search_query(store, &term, &LIMIT.to_string()))?;
     ensure!(
         response.status().is_success(),
         "iTunes search returned HTTP {}",
@@ -125,7 +157,7 @@ pub fn run(input: impl Read, output: impl Write) -> Result<()> {
     let bytes = read_response(response).map_err(|_| {
         anyhow!("iTunes search response exceeded the size limit or could not be read")
     })?;
-    lookup(input, output, &bytes)
+    lookup(store, input, output, &bytes)
 }
 
 #[cfg(test)]
@@ -135,7 +167,7 @@ mod tests {
 
     #[test]
     fn search_parameters_pin_us_songs_and_keep_the_term_literal() {
-        let params = search_query("Artist & Song (Remix)", "25");
+        let params = search_query(Storefront::Us, "Artist & Song (Remix)", "25");
         let request = client_builder()
             .build()
             .unwrap()
@@ -145,6 +177,21 @@ mod tests {
             .unwrap();
         assert_eq!(request.url().as_str(),
             "https://itunes.apple.com/search?term=Artist+%26+Song+%28Remix%29&media=music&entity=song&country=US&limit=25");
+    }
+
+    #[test]
+    fn uk_store_uses_the_same_song_match_rules_and_reports_its_own_catalog() {
+        assert!(search_query(Storefront::Gb, "track", "25").contains(&("country", "GB")));
+        let input = Request {
+            artist: "aé artist".into(),
+            title: "Song (Extended Mix)".into(),
+        };
+        let page = serde_json::to_vec(&json!({"resultCount":1,"results":[song()]})).unwrap();
+        let mut output = Vec::new();
+        lookup(Storefront::Gb, input, &mut output, &page).unwrap();
+        let report: Value = serde_json::from_slice(&output).unwrap();
+        assert_eq!(report["provider"], "iTunes GB");
+        assert_eq!(report["candidates"][0]["track_id"], "31");
     }
 
     fn song() -> Value {
@@ -162,7 +209,7 @@ mod tests {
                 .unwrap();
         let page = serde_json::to_vec(&json!({"resultCount":count,"results":rows})).unwrap();
         let mut output = Vec::new();
-        lookup(input, &mut output, &page).unwrap();
+        lookup(Storefront::Us, input, &mut output, &page).unwrap();
         serde_json::from_slice(&output).unwrap()
     }
 

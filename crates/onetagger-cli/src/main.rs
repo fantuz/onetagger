@@ -50,18 +50,29 @@ fn main() {
     }
 
     // The JSON lookup runs without opening OneTagger's profile or creating an application log.
-    if !matches!(cli.action, Some(Actions::Lookup { .. })) {
+    if !matches!(cli.action, Some(Actions::Lookup { .. } | Actions::LookupProviders { .. })) {
         onetagger_shared::setup();
         info!("\n\nStarting OneTagger v{VERSION} Commit: {COMMIT} OS: {}\n\n", std::env::consts::OS);
     }
 
     let action = cli.action.unwrap();
     match &action {
+        Actions::LookupProviders { .. } => {
+            let services: Vec<_> = LookupProvider::value_variants().iter().map(|provider| {
+                let configured = !matches!(provider, LookupProvider::Discogs) ||
+                    std::env::var("ONETAGGER_DISCOGS_TOKEN").is_ok_and(|token| !token.trim().is_empty());
+                serde_json::json!({"id": provider.to_possible_value().unwrap().get_name(), "configured": configured})
+            }).collect();
+            println!("{}", serde_json::json!({"schema": 1, "providers": services}));
+        }
         Actions::Lookup { provider, .. } => {
             let (input, output) = (std::io::stdin().lock(), std::io::stdout().lock());
+            use onetagger_platforms::itunes::lookup::Storefront;
             let result = match provider {
                 LookupProvider::Musicbrainz => onetagger_platforms::musicbrainz::lookup::run(input, output),
                 LookupProvider::Itunes => onetagger_platforms::itunes::lookup::run(input, output),
+                LookupProvider::ItunesGb => onetagger_platforms::itunes::lookup::run_in(Storefront::Gb, input, output),
+                LookupProvider::Discogs => onetagger_platforms::discogs::lookup::run(input, output),
                 LookupProvider::Deezer => onetagger_platforms::deezer::lookup::run(input, output),
             };
             if let Err(error) = result {
@@ -220,11 +231,18 @@ struct Cli {
 enum LookupProvider {
     Musicbrainz,
     Itunes,
+    ItunesGb,
     Deezer,
+    Discogs,
 }
 
 #[derive(Subcommand, Debug, Clone)]
 enum Actions {
+    /// List installed catalog lookup providers and their local configuration status, offline
+    LookupProviders {
+        #[clap(long, required = true)]
+        json: bool,
+    },
     /// Look up matching catalog metadata using only the artist and edition title on stdin
     Lookup {
         /// Read one JSON request and print one JSON result

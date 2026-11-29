@@ -1,3 +1,5 @@
+pub mod lookup;
+
 use crate::cooldown::{retry_delay, ProviderCooldown, ProviderRateLimited};
 use crate::request_cache::RequestCache;
 use crate::request_pacer::RequestPacer;
@@ -48,6 +50,10 @@ impl Discogs {
             .user_agent("OneTagger/1.0")
             .build()
             .unwrap();
+        Self::with_client(client)
+    }
+
+    fn with_client(client: Client) -> Self {
         Discogs {
             client,
             token: None,
