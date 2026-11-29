@@ -103,6 +103,7 @@ fn lookup(store: Storefront, input: Request, output: impl Write, bytes: &[u8]) -
     }
 
     let candidate = Candidate {
+        track_slug: String::new(),
         track_id: track_id.to_string(),
         release_id: release_id.to_string(),
         artist: found.artist.to_owned(),

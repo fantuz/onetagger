@@ -15,6 +15,8 @@ use onetagger_tagger::{supported_tags, Album, AudioFileInfo, AutotaggerSource, A
 use serde_json::{json, Value};
 use crate::request_cache::RequestCache;
 
+pub mod lookup;
+
 const INVALID_ART: &'static str = "ab2d1d04-233d-4b08-8234-9782b34dcab8";
 
 

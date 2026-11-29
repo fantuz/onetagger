@@ -67,8 +67,7 @@ fn main() {
         }
         Actions::LookupProviders { .. } => {
             let services: Vec<_> = LookupProvider::value_variants().iter().map(|provider| {
-                let configured = !matches!(provider, LookupProvider::Discogs) ||
-                    std::env::var("ONETAGGER_DISCOGS_TOKEN").is_ok_and(|token| !token.trim().is_empty());
+                let configured = provider.configured();
                 serde_json::json!({"id": provider.to_possible_value().unwrap().get_name(), "configured": configured})
             }).collect();
             println!("{}", serde_json::json!({"schema": 1, "providers": services, "file_inspection": 1}));
@@ -81,15 +80,15 @@ fn main() {
                 LookupProvider::Itunes => onetagger_platforms::itunes::lookup::run(input, output),
                 LookupProvider::ItunesGb => onetagger_platforms::itunes::lookup::run_in(Storefront::Gb, input, output),
                 LookupProvider::Discogs => onetagger_platforms::discogs::lookup::run(input, output),
+                LookupProvider::Beatport => onetagger_platforms::beatport::lookup::run(input, output),
+                LookupProvider::Spotify => onetagger_platforms::spotify::lookup::run(input, output),
+                LookupProvider::Jamendo => onetagger_platforms::jamendo::run(input, output),
                 LookupProvider::Deezer => onetagger_platforms::deezer::lookup::run(input, output),
             };
             if let Err(error) = result {
-                if let Some(limit) = error.downcast_ref::<onetagger_platforms::ProviderRateLimited>() {
-                    eprintln!("Provider is busy. Retry after {} s.", limit.retry_after_seconds());
-                    std::process::exit(3);
-                }
-                eprintln!("Lookup failed: {error:#}");
-                std::process::exit(1);
+                let (code, message) = lookup_failure(&error);
+                eprintln!("{message}");
+                std::process::exit(code);
             }
         }
         Actions::Autotagger { path, report, selection_manifest, .. } => {
@@ -242,6 +241,34 @@ enum LookupProvider {
     ItunesGb,
     Deezer,
     Discogs,
+    Beatport,
+    Spotify,
+    Jamendo,
+}
+
+impl LookupProvider {
+    fn configured(self) -> bool {
+        match self {
+            Self::Discogs => std::env::var("ONETAGGER_DISCOGS_TOKEN").is_ok_and(|t| !t.trim().is_empty()),
+            Self::Jamendo => onetagger_platforms::jamendo::configured(),
+            Self::Beatport => onetagger_platforms::beatport::lookup::configured(),
+            Self::Spotify => onetagger_platforms::spotify::lookup::configured(),
+            Self::Musicbrainz | Self::Itunes | Self::ItunesGb | Self::Deezer => true,
+        }
+    }
+}
+
+fn lookup_failure(error: &Error) -> (i32, String) {
+    if let Some(limit) = error.downcast_ref::<onetagger_platforms::ProviderRateLimited>() {
+        return (3, format!("Provider is busy. Retry after {} s.", limit.retry_after_seconds()));
+    }
+    if error.is::<onetagger_platforms::spotify::SpotifyQuotaExceeded>() {
+        return (4, "Spotify application quota exhausted. Check this application's quota before retrying.".into());
+    }
+    if error.is::<onetagger_platforms::CatalogAccessDenied>() {
+        return (5, onetagger_platforms::CatalogAccessDenied.to_string());
+    }
+    (1, format!("Lookup failed: {error:#}"))
 }
 
 #[derive(Subcommand, Debug, Clone)]
@@ -555,6 +582,19 @@ impl Actions {
 #[cfg(test)]
 mod input_tests {
     use super::*;
+
+    #[test]
+    fn lookup_exit_codes_separate_cooldown_account_quota_and_rejected_access() {
+        use onetagger_platforms::{CatalogAccessDenied, ProviderRateLimited, spotify::SpotifyQuotaExceeded};
+        let limited = ProviderRateLimited::retry_after(std::time::Duration::from_secs(30));
+        assert_eq!(lookup_failure(&limited.into()).0, 3);
+        assert_eq!(lookup_failure(&SpotifyQuotaExceeded { deferred: false }.into()).0, 4);
+        let rejected = Error::new(CatalogAccessDenied).context("private server details");
+        let (code, message) = lookup_failure(&rejected);
+        assert_eq!(code, 5);
+        assert!(!message.contains("private"));
+        assert_eq!(lookup_failure(&anyhow::anyhow!("unavailable")).0, 1);
+    }
 
     #[test]
     fn lookup_accepts_only_its_json_interface() {

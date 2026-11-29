@@ -9,7 +9,14 @@
 - Add `--check-audio` to decode the selected stream and check its frame and container boundaries. The report includes the PCM frame count, sample rate, channels and whether a native decoded-audio checksum matched. No audio device is required.
 - Applications can discover schema 1 file inspection with `lookup-providers --json`. Inspection leaves the source file untouched and rejects a detected file change during reading.
 
-[File inspection protocol](https://github.com/fantuz/onetagger/blob/v2.6.0/docs/provider-api-capabilities.md#local-file-inspection) · [Changes since v2.5.0](https://github.com/fantuz/onetagger/compare/v2.5.0...v2.6.0)
+### Additional catalog coverage
+
+- Beatport lookup checks the exact credited artists and mix edition and returns the track genre, subgenre and linked release label where available. Use a provider-issued catalog token.
+- Jamendo searches both album tracks and standalone singles. It returns a verified catalog track ID and the track’s own genre tags using a developer application ID.
+- Spotify US identifies a recording by track and album IDs using an authorized developer application. Callers can retain this identity even when no genre or label is supplied.
+- Discovery reports which of the eight catalog selectors are locally configured. Temporary throttling, explicit Spotify quota exhaustion and rejected catalog access have distinct CLI exit codes.
+
+[File inspection protocol](https://github.com/fantuz/onetagger/blob/v2.6.0/docs/provider-api-capabilities.md#local-file-inspection) · [Catalog protocol](https://github.com/fantuz/onetagger/blob/v2.6.0/docs/provider-api-capabilities.md#beatport-jamendo-and-spotify-us) · [Changes since v2.5.0](https://github.com/fantuz/onetagger/compare/v2.5.0...v2.6.0)
 
 ## 2.5.0 — 2026-11-29
 

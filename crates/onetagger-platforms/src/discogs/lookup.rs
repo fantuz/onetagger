@@ -1,7 +1,7 @@
 //! Exact track identification on a bounded number of Discogs releases.
 use super::Discogs;
 use crate::catalog_lookup::{
-    identity, read_response, request, valid_text, write, Candidate, Request,
+    fields, identity, read_response, request, valid_text, write, Candidate, Request,
 };
 use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
@@ -88,26 +88,6 @@ fn credited_name(credits: &[Credit]) -> Option<String> {
         }
     }
     valid_text(&name).then_some(name)
-}
-
-fn fields(values: &[String]) -> Vec<String> {
-    let mut result = Vec::new();
-    for value in values
-        .iter()
-        .filter(|s| valid_text(s) && s.trim().len() <= 128)
-    {
-        let value = value.trim();
-        if !result
-            .iter()
-            .any(|s: &String| identity(s) == identity(value))
-        {
-            result.push(value.to_owned());
-            if result.len() == 16 {
-                break;
-            }
-        }
-    }
-    result
 }
 
 struct Match {
@@ -224,6 +204,7 @@ fn lookup(
                 _ => String::new(),
             };
             result = Some(Candidate {
+                track_slug: String::new(),
                 artist: hit.artist,
                 title: hit.title,
                 track_id: String::new(),
