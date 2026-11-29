@@ -63,6 +63,7 @@ fn discovery_is_offline_profile_free_and_reports_only_credential_presence() {
         assert!(!text.contains("local-test-value"));
         let v: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(v["schema"], 1);
+        assert_eq!(v["file_inspection"], 1);
         let providers = v["providers"].as_array().unwrap();
         assert_eq!(providers.len(), 5);
         for id in ["musicbrainz", "itunes", "itunes-gb", "deezer", "discogs"] {

@@ -127,6 +127,16 @@ Reviewed version-bump PRs trigger publication after the full GitHub build passes
 
 See [development and validation](docs/DEVELOPMENT.md) for the GitHub Actions pipeline, [safe file operations and browser sessions](docs/SAFETY.md) for file-handling details, and the [security policy](SECURITY.md) for trust boundaries and vulnerability reporting.
 
+## Identify and check a local audio file
+
+OneTagger CLI 2.6.0 reads the embedded artist, title, mix or version, ISRC, BPM and key. Give it one absolute path on standard input. The default operation runs locally and leaves the file untouched.
+
+```sh
+printf '%s\n' '{"path":"/music/Example Artist - Sample.flac"}' | onetagger-cli inspect-file --json
+```
+
+Add `--check-audio` to decode the selected audio stream through its end. The report counts decoded frames and reports whether a native audio checksum verified. Add `--recognize` to send an acoustic fingerprint of up to twelve seconds to Shazam. Either option can run independently. A fingerprint match is reported alongside the embedded tags so you can compare editions before a catalog lookup. [File inspection protocol](docs/provider-api-capabilities.md#local-file-inspection)
+
 ## Read-only catalog lookup
 
 OneTagger CLI 2.5.0 can look up an artist and full track title, including the mix name, without opening an audio file. To see which providers your CLI supports and which are configured, run this offline command.

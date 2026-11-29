@@ -21,8 +21,8 @@ pub(crate) struct FileDecoder {
     rate: u32, channels: u16, duration: Duration, ended: bool, opus: Option<OpusTiming>,
 }
 
-fn open_decoder(params: &CodecParameters) -> Result<(Box<dyn Decoder>, Option<OpusTiming>), DecodeError> {
-    let options = DecoderOptions::default();
+fn open_decoder(params: &CodecParameters, verify: bool) -> Result<(Box<dyn Decoder>, Option<OpusTiming>), DecodeError> {
+    let options = DecoderOptions { verify };
     if params.codec != CODEC_TYPE_OPUS {
         return Ok((symphonia::default::get_codecs().make(params, &options)?, None));
     }
@@ -44,6 +44,12 @@ fn open_decoder(params: &CodecParameters) -> Result<(Box<dyn Decoder>, Option<Op
 
 impl FileDecoder {
     pub(crate) fn open(path: &Path, milliseconds: u128) -> Result<Self, Error> {
+        let mut source = Self::probe(path, milliseconds, false)?;
+        source.fill()?.ok_or_else(|| anyhow!("Audio track has no samples"))?;
+        Ok(source)
+    }
+
+    fn probe(path: &Path, milliseconds: u128, verify: bool) -> Result<Self, Error> {
         // File implements MediaSource with its real length. Wrapping a generic
         // Read+Seek in Rodio 0.20 loses that length and disables FLAC seeking.
         let file = File::open(path)?;
@@ -58,14 +64,12 @@ impl FileDecoder {
         let probed = symphonia::default::get_probe().format(&hint, input, &options, &MetadataOptions::default())
             .map_err(|error| anyhow!(error.to_string()))?;
         let selected = probed.format.tracks().iter().filter(|track| track.codec_params.codec != CODEC_TYPE_NULL)
-            .find_map(|track| open_decoder(&track.codec_params)
+            .find_map(|track| open_decoder(&track.codec_params, verify)
                 .ok().map(|(decoder, opus)| (track.id, track.codec_params.time_base, decoder, opus)))
             .ok_or(anyhow!("No supported audio track"))?;
-        let mut source = Self { format: probed.format, decoder: selected.2, track: selected.0, time_base: selected.1,
+        Ok(Self { format: probed.format, decoder: selected.2, track: selected.0, time_base: selected.1,
             buffer: None, offset: 0, rate: 0, channels: 0,
-            duration: Duration::from_millis(milliseconds.min(u64::MAX as u128) as u64), ended: false, opus: selected.3 };
-        source.fill().map_err(|error| anyhow!(error.to_string()))?.ok_or(anyhow!("Audio track has no samples"))?;
-        Ok(source)
+            duration: Duration::from_millis(milliseconds.min(u64::MAX as u128) as u64), ended: false, opus: selected.3 })
     }
 
     /// Decode the next packet for this audio track, reusing the sample buffer.
@@ -153,4 +157,67 @@ impl Source for FileDecoder {
     fn try_seek(&mut self, position: Duration) -> Result<(), SeekError> {
         self.seek(position).map_err(|error| SeekError::Other(Box::new(std::io::Error::other(error.to_string()))))
     }
+}
+
+/// Decode the selected track at its native sample precision without starting an audio device.
+pub fn verify_audio(path: &Path) -> Result<VerifiedAudio, Error> {
+    use symphonia::core::codecs::{CODEC_TYPE_AAC, CODEC_TYPE_ALAC, CODEC_TYPE_FLAC};
+
+    let mut source = FileDecoder::probe(path, 0, true)?;
+    let params = &source.format.tracks().iter().find(|track| track.id == source.track)
+        .ok_or_else(|| anyhow!("Audio track disappeared"))?.codec_params;
+    let codec = params.codec;
+    let exact_pcm_frames = codec == CODEC_TYPE_FLAC || symphonia::default::get_codecs().get_codec(codec)
+        .is_some_and(|codec| codec.short_name.starts_with("pcm"));
+    let declared = params.n_frames.filter(|count| *count > 0);
+    let pre_skip = source.opus.map_or(0, |opus| opus.pre_skip);
+    let mut report = VerifiedAudio::default();
+    let mut packets = 0;
+    let mut packet_bytes = 0;
+    let mut end_ts = 0;
+    loop {
+        let packet = match source.format.next_packet() {
+            Ok(packet) => packet,
+            Err(DecodeError::IoError(error)) if error.kind() == std::io::ErrorKind::UnexpectedEof => break,
+            Err(error) => return Err(error.into()),
+        };
+        if packet.track_id() != source.track { continue; }
+        let decoded = source.decoder.decode(&packet)?;
+        let channels = decoded.spec().channels.count() as u16;
+        let rate = decoded.spec().rate;
+        anyhow::ensure!(rate > 0 && channels > 0, "Invalid audio signal specification");
+        anyhow::ensure!(packets == 0 || (rate == report.sample_rate && channels == report.channels),
+            "Audio format changed within the stream");
+        report.sample_rate = rate;
+        report.channels = channels;
+        let frames = (decoded.frames() as u64).saturating_sub(pre_skip.saturating_sub(packet.ts()));
+        report.frames = report.frames.checked_add(frames).ok_or_else(|| anyhow!("Audio frame count overflow"))?;
+        packets += 1;
+        packet_bytes += packet.buf().len() as u64;
+        end_ts = packet.ts().saturating_add(packet.dur());
+    }
+    anyhow::ensure!(report.frames > 0, "Audio track has no samples");
+    if let Some(expected) = declared {
+        if exact_pcm_frames {
+            anyhow::ensure!(report.frames == expected, "Decoded {} of {expected} declared frames", report.frames);
+        } else if matches!(codec, CODEC_TYPE_AAC | CODEC_TYPE_ALAC) {
+            // ISO BMFF declares the track duration in timeline ticks, not necessarily PCM frames.
+            anyhow::ensure!(end_ts >= expected, "Audio ended at {end_ts} of {expected} declared track ticks");
+        }
+    }
+    crate::verification::check_container(path, codec, packets, packet_bytes)?;
+    let checksum = source.decoder.finalize().verify_ok;
+    anyhow::ensure!(checksum != Some(false), "Audio checksum mismatch");
+    report.checksum_verified = checksum == Some(true);
+    Ok(report)
+}
+
+#[derive(Debug, Default)]
+pub struct VerifiedAudio {
+    /// Decoded PCM frames per channel, with stream priming removed when available.
+    pub frames: u64,
+    pub channels: u16,
+    pub sample_rate: u32,
+    /// A checksum of the decoded audio matched the value declared by the encoder.
+    pub checksum_verified: bool,
 }

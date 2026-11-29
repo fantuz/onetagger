@@ -15,6 +15,8 @@ use onetagger_autotag::audiofeatures::{AudioFeaturesConfig, AudioFeatures};
 use onetagger_autotag::{Tagger, TaggerConfigExt, AudioFileInfoImpl};
 use onetagger_tagger::{TaggerConfig, AudioFileInfo, SupportedTag};
 
+mod inspect_file;
+
 fn input_files(path: &Path, subfolders: bool) -> Result<Vec<PathBuf>, Error> {
     if path.is_dir() { return Ok(AudioFileInfo::get_file_list(path, subfolders)); }
     anyhow::ensure!(path.is_file(), "Input file or directory does not exist: {}", path.display());
@@ -49,21 +51,27 @@ fn main() {
         return;
     }
 
-    // The JSON lookup runs without opening OneTagger's profile or creating an application log.
-    if !matches!(cli.action, Some(Actions::Lookup { .. } | Actions::LookupProviders { .. })) {
+    // Read-only JSON commands run without opening OneTagger's profile or creating an application log.
+    if !matches!(cli.action, Some(Actions::Lookup { .. } | Actions::LookupProviders { .. } | Actions::InspectFile { .. })) {
         onetagger_shared::setup();
         info!("\n\nStarting OneTagger v{VERSION} Commit: {COMMIT} OS: {}\n\n", std::env::consts::OS);
     }
 
     let action = cli.action.unwrap();
     match &action {
+        Actions::InspectFile { recognize, check_audio, .. } => {
+            if let Err(error) = inspect_file::run(std::io::stdin().lock(), std::io::stdout().lock(), *recognize, *check_audio) {
+                eprintln!("File inspection failed: {error}");
+                std::process::exit(1);
+            }
+        }
         Actions::LookupProviders { .. } => {
             let services: Vec<_> = LookupProvider::value_variants().iter().map(|provider| {
                 let configured = !matches!(provider, LookupProvider::Discogs) ||
                     std::env::var("ONETAGGER_DISCOGS_TOKEN").is_ok_and(|token| !token.trim().is_empty());
                 serde_json::json!({"id": provider.to_possible_value().unwrap().get_name(), "configured": configured})
             }).collect();
-            println!("{}", serde_json::json!({"schema": 1, "providers": services}));
+            println!("{}", serde_json::json!({"schema": 1, "providers": services, "file_inspection": 1}));
         }
         Actions::Lookup { provider, .. } => {
             let (input, output) = (std::io::stdin().lock(), std::io::stdout().lock());
@@ -238,6 +246,17 @@ enum LookupProvider {
 
 #[derive(Subcommand, Debug, Clone)]
 enum Actions {
+    /// Read embedded identity from a local audio file. The JSON request contains its absolute path.
+    InspectFile {
+        #[clap(long, required = true)]
+        json: bool,
+        /// Send a short acoustic fingerprint to Shazam for identification
+        #[clap(long)]
+        recognize: bool,
+        /// Decode the complete audio stream and report any detected failure
+        #[clap(long)]
+        check_audio: bool,
+    },
     /// List installed catalog lookup providers and their local configuration status, offline
     LookupProviders {
         #[clap(long, required = true)]

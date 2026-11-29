@@ -1,5 +1,16 @@
 ## Unreleased (fantuz fork)
 
+## 2.6.0 — 2026-11-29
+
+### Read-only file identification and audio checks
+
+- Run `onetagger-cli inspect-file --json` with an absolute path to read embedded artist, title, edition, ISRC, BPM and key. The default is local. FLAC and Ogg inspection recognizes both VERSION and SUBTITLE and flags competing editions for review.
+- Add `--recognize` to send a short acoustic fingerprint to Shazam. The JSON report keeps the provider's artist, title and ISRC separate from the file's tags, and distinguishes a completed search with no hits from an unavailable service.
+- Add `--check-audio` to decode the selected stream and check its frame and container boundaries. The report includes the PCM frame count, sample rate, channels and whether a native decoded-audio checksum matched. No audio device is required.
+- Applications can discover schema 1 file inspection with `lookup-providers --json`. Inspection leaves the source file untouched and rejects a detected file change during reading.
+
+[File inspection protocol](https://github.com/fantuz/onetagger/blob/v2.6.0/docs/provider-api-capabilities.md#local-file-inspection) · [Changes since v2.5.0](https://github.com/fantuz/onetagger/compare/v2.5.0...v2.6.0)
+
 ## 2.5.0 — 2026-11-29
 
 ### Catalog lookup for DJ libraries

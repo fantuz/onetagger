@@ -10,6 +10,8 @@ use hound::{WavSpec, SampleFormat, WavWriter};
 use rodio::{Sink, Source};
 
 mod decoder;
+mod verification;
+pub use decoder::{verify_audio, VerifiedAudio};
 mod aiff_input;
 pub mod mp3;
 pub mod mp4;
