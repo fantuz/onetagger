@@ -25,12 +25,14 @@
   <a href="#installing"><img src="https://img.shields.io/badge/Windows-x64-0078d4" alt="Windows x64 packages" height="20"></a>
   <a href="#installing"><img src="https://img.shields.io/badge/macOS-Apple%20Silicon%20ARM64%20%7C%20Intel%20x86--64-333333" alt="macOS packages for Apple Silicon ARM64 and Intel x86-64" height="20"></a>
   <a href="#installing"><img src="https://img.shields.io/badge/Linux-x86--64-6e5719" alt="Linux x86-64 packages" height="20"></a>
+  <a href="#macos-intel-or-apple-silicon"><img src="https://img.shields.io/badge/Homebrew-source%20install-FBB040?logo=homebrew" alt="Install the macOS app and CLI with Homebrew" height="20"></a>
   <br>
   <!-- Application components and integration -->
   <a href="docs/DEVELOPMENT.md"><img src="https://img.shields.io/badge/core-Rust-555555?logo=rust" alt="Rust application core" height="20"></a>
   <a href="client/package.json"><img src="https://img.shields.io/badge/interface-Vue%20%2B%20Quasar-176d5e" alt="Vue and Quasar interface" height="20"></a>
   <a href="#installing"><img src="https://img.shields.io/badge/packages-desktop%20%2B%20CLI-2e7d32" alt="Desktop application and command-line packages" height="20"></a>
   <a href="docs/ONETAGGER-RESULTS.md"><img src="https://img.shields.io/badge/Library%20Workbench-bridge-365aa2" alt="Library Workbench selection and results bridge" height="20"></a>
+  <a href="#read-only-catalog-lookup"><img src="https://img.shields.io/badge/catalog%20lookup-JSON%20CLI-365aa2" alt="Look up catalog metadata by artist and title using the CLI" height="20"></a>
   <br>
   <!-- Contributions and support; this fork uses Discussions instead of Issues -->
   <a href="https://github.com/fantuz/onetagger/pulls"><img src="https://img.shields.io/github/issues-pr/fantuz/onetagger?label=pull%20requests" alt="Open pull requests" height="20"></a>
@@ -124,6 +126,22 @@ For newer development builds, use the [Build workflow on master](https://github.
 Reviewed version-bump PRs trigger publication after the full GitHub build passes. Maintainers can also prepare a draft or retry publication through the [release workflow](https://github.com/fantuz/onetagger/actions/workflows/release.yml); see [release preparation and recovery](docs/DEVELOPMENT.md#artifacts-and-releases).
 
 See [development and validation](docs/DEVELOPMENT.md) for the GitHub Actions pipeline, [safe file operations and browser sessions](docs/SAFETY.md) for file-handling details, and the [security policy](SECURITY.md) for trust boundaries and vulnerability reporting.
+
+## Read-only catalog lookup
+
+OneTagger CLI 2.5.0 can look up an artist and full track title, including the mix name, without opening an audio file. To see which providers your CLI supports and which are configured, run this offline command.
+
+```sh
+onetagger-cli lookup-providers --json
+```
+
+For example, this query searches the UK iTunes catalog from a macOS or Linux shell.
+
+```sh
+printf '%s\n' '{"artist":"Kraftwerk","title":"Numbers"}' | onetagger-cli lookup --json --provider itunes-gb
+```
+
+The other provider IDs are `musicbrainz`, `itunes` (US), `deezer` and `discogs`. For Discogs, set `ONETAGGER_DISCOGS_TOKEN` in the environment of the calling application. The JSON response distinguishes a match, no match and an ambiguous edition. recordbox uses this command to show catalog evidence alongside your local tags. [recordbox](https://github.com/fantuz/recordbox)
 
 ## Related projects
 
