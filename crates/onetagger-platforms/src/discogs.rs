@@ -50,6 +50,10 @@ impl Discogs {
             .user_agent("OneTagger/1.0")
             .build()
             .unwrap();
+        Self::with_client(client)
+    }
+
+    fn with_client(client: Client) -> Self {
         Discogs {
             client,
             token: None,

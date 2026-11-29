@@ -254,13 +254,13 @@ pub fn run(input: impl Read, output: impl Write) -> Result<()> {
         token.is_ascii() && !token.bytes().any(|b| b.is_ascii_control()),
         "Invalid Discogs token"
     );
-    let mut api = Discogs::new();
-    api.client = reqwest::blocking::Client::builder()
+    let client = reqwest::blocking::Client::builder()
         .user_agent("OneTagger/lookup (+https://github.com/fantuz/onetagger)")
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(10))
         .build()?;
+    let mut api = Discogs::with_client(client);
     api.set_auth_token(token);
     // Standalone invocations do not share the in-process request pacer.
     std::thread::sleep(Duration::from_secs(1));
