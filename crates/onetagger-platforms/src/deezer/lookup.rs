@@ -190,6 +190,7 @@ fn lookup(
         }
     }
     let candidate = Candidate {
+        track_slug: String::new(),
         track_id: track_id.to_string(),
         release_id: release_id.to_string(),
         artist: track.artist.name.trim().into(),

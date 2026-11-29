@@ -4,6 +4,18 @@ use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 
+/// The catalog explicitly rejected the supplied application credentials or permissions.
+#[derive(Debug)]
+pub struct CatalogAccessDenied;
+
+impl std::fmt::Display for CatalogAccessDenied {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Catalog access denied. Check the configured application credentials and permissions.")
+    }
+}
+
+impl std::error::Error for CatalogAccessDenied {}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Request {
@@ -21,6 +33,26 @@ pub(crate) fn identity(value: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
         .to_lowercase()
+}
+
+pub(crate) fn fields(values: &[String]) -> Vec<String> {
+    let mut result = Vec::new();
+    for value in values
+        .iter()
+        .filter(|s| valid_text(s) && s.trim().len() <= 128)
+    {
+        let value = value.trim();
+        if !result
+            .iter()
+            .any(|s: &String| identity(s) == identity(value))
+        {
+            result.push(value.to_owned());
+            if result.len() == 16 {
+                break;
+            }
+        }
+    }
+    result
 }
 
 pub(crate) fn read_limited(reader: impl Read, limit: usize) -> Result<Vec<u8>> {
@@ -47,6 +79,8 @@ pub(crate) fn read_response(reader: impl Read) -> Result<Vec<u8>> {
 #[derive(Serialize)]
 pub(crate) struct Candidate {
     pub track_id: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub track_slug: String,
     pub release_id: String,
     pub artist: String,
     pub title: String,

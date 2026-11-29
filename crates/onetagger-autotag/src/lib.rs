@@ -29,7 +29,7 @@ use onetagger_shared::Settings;
 use onetagger_player::AudioSources;
 use onetagger_tagger::{Track, AudioFileInfo, TaggerConfig, StylesOptions, AutotaggerSource, AutotaggerSourceBuilder};
 
-use crate::shazam::Shazam;
+pub use crate::shazam::{Shazam, ShazamNoMatch, ShazamTrack};
 mod shazam;
 
 pub mod repo;

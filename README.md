@@ -127,9 +127,19 @@ Reviewed version-bump PRs trigger publication after the full GitHub build passes
 
 See [development and validation](docs/DEVELOPMENT.md) for the GitHub Actions pipeline, [safe file operations and browser sessions](docs/SAFETY.md) for file-handling details, and the [security policy](SECURITY.md) for trust boundaries and vulnerability reporting.
 
+## Identify and check a local audio file
+
+OneTagger CLI 2.6.0 reads the embedded artist, title, mix or version, ISRC, BPM and key. Give it one absolute path on standard input. The default operation runs locally and leaves the file untouched.
+
+```sh
+printf '%s\n' '{"path":"/music/Example Artist - Sample.flac"}' | onetagger-cli inspect-file --json
+```
+
+Add `--check-audio` to decode the selected audio stream through its end. The report counts decoded frames and reports whether a native audio checksum verified. Add `--recognize` to send an acoustic fingerprint of up to twelve seconds to Shazam. Either option can run independently. A fingerprint match is reported alongside the embedded tags so you can compare editions before a catalog lookup. [File inspection protocol](docs/provider-api-capabilities.md#local-file-inspection)
+
 ## Read-only catalog lookup
 
-OneTagger CLI 2.5.0 can look up an artist and full track title, including the mix name, without opening an audio file. To see which providers your CLI supports and which are configured, run this offline command.
+OneTagger CLI can look up an artist and full track title, including the mix name, without opening an audio file. To see which providers your CLI supports and which are configured, run this offline command.
 
 ```sh
 onetagger-cli lookup-providers --json
@@ -141,7 +151,19 @@ For example, this query searches the UK iTunes catalog from a macOS or Linux she
 printf '%s\n' '{"artist":"Kraftwerk","title":"Numbers"}' | onetagger-cli lookup --json --provider itunes-gb
 ```
 
-The other provider IDs are `musicbrainz`, `itunes` (US), `deezer` and `discogs`. For Discogs, set `ONETAGGER_DISCOGS_TOKEN` in the environment of the calling application. The JSON response distinguishes a match, no match and an ambiguous edition. recordbox uses this command to show catalog evidence alongside your local tags. [recordbox](https://github.com/fantuz/recordbox)
+Version 2.6.0 supports these catalogs. The JSON result distinguishes a match, a complete search with no match and an ambiguous edition.
+
+| Provider ID | Evidence on a match | Configuration |
+| --- | --- | --- |
+| `musicbrainz` | Recording ID and voted recording genres | No account |
+| `itunes`, `itunes-gb` | Song and collection IDs, primary song genre in the US or UK storefront | No account |
+| `deezer` | Track and album IDs, release genres and label | No account |
+| `discogs` | Release ID and track position, release genres, styles and label | `ONETAGGER_DISCOGS_TOKEN` |
+| `beatport` | Track and release IDs, track genre, subgenre and release label | `ONETAGGER_BEATPORT_TOKEN`, a provider-issued catalog access token |
+| `jamendo` | Jamendo track ID, album ID when present and track genres across its independent music catalog | `ONETAGGER_JAMENDO_CLIENT_ID`, your developer application ID |
+| `spotify` | Spotify US track and album IDs for the exact recording credit and edition | `ONETAGGER_SPOTIFY_CLIENT_ID` and `ONETAGGER_SPOTIFY_CLIENT_SECRET`, from your authorized developer application |
+
+Set the chosen provider’s variables in the calling application's environment. Use `lookup-providers --json` to check which adapters the installed CLI offers before making a request. recordbox uses these results as catalog evidence alongside local tags. [Protocol, service limits and source fields](docs/provider-api-capabilities.md#recording-metadata-for-related-track-software) · [recordbox](https://github.com/fantuz/recordbox)
 
 ## Related projects
 
@@ -159,10 +181,14 @@ Visit the [upstream website](https://onetagger.github.io/) for tutorials and fea
 
 
 ## Credits
-Marekkon5 - Original OneTagger application<br>
-Bas Curtiz - UI, Idea, Help<br>
-Build pipelines and security audit by [Massimiliano Fantuzzi](https://github.com/fantuz)<br>
-SongRec (Shazam support) - https://github.com/marin-m/SongRec
+
+- Marekkon5 created the original OneTagger application. [Upstream OneTagger](https://github.com/Marekkon5/onetagger)
+- Bas Curtiz contributed the original idea, UI and project support.
+- Massimiliano Fantuzzi maintains this fork’s build pipelines and security audit. [fantuz](https://github.com/fantuz)
+- SongRec provides Shazam fingerprint generation and recognition. OneTagger uses Marekkon5’s SongRec fork. [SongRec](https://github.com/marin-m/SongRec) · [OneTagger dependency](https://github.com/Marekkon5/SongRec)
+- Symphonia supplies the demuxers, audio decoders and native FLAC verification used by file inspection. Ogg Opus decoding uses libopus through the Symphonia adapter. The container check follows the Xiph Ogg page format. [Symphonia](https://github.com/pdeljanov/Symphonia) · [Opus](https://opus-codec.org/) · [Ogg framing](https://xiph.org/ogg/doc/framing.html)
+- Samik081’s beets-beatport4 fixtures helped validate Beatport catalog response fields. [Pinned fixtures](https://github.com/Samik081/beets-beatport4/tree/2b4cd07d478336c4bbbba76b97ed525f71a00829/tests/fixtures)
+- Read-only catalog results identify the service that supplied each recording or release. [MusicBrainz](https://musicbrainz.org/doc/MusicBrainz_API) · [Apple iTunes Search](https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/) · [Deezer](https://developers.deezer.com/api) · [Discogs](https://www.discogs.com/developers/) · [Beatport](https://api.beatport.com/v4/docs/) · [Jamendo](https://developer.jamendo.com/v3.0/tracks) · [Spotify](https://developer.spotify.com/documentation/web-api/reference/search)
 
 ## Support
 Use this fork's [Discussions](https://github.com/fantuz/onetagger/discussions) for non-sensitive bugs, questions and feature requests. Include the build commit, operating system and a minimal reproduction. For suspected vulnerabilities, follow [SECURITY.md](SECURITY.md) and keep details private.

@@ -147,3 +147,46 @@ Use `--provider itunes-gb` to search songs in the UK storefront. The schema 2 pr
 Use `--provider discogs` with a personal Discogs token in the `ONETAGGER_DISCOGS_TOKEN` environment variable. The CLI reads the token for this invocation and sends it in the authorization header to the Discogs API. The search sends the artist and full track title. It checks up to three release tracklists. A complete search and a single exact artist, edition title and track position are required. Compilations need a credited track artist. Broad searches and conflicting editions return `ambiguous` without tags.
 
 A Discogs schema 2 match has `provider="Discogs"`, a numeric `release_id`, and a `track_position` such as `B2`. Discogs identifies the track by position on that release, so `track_id` is empty. Genres, styles and the single identifiable label describe the release. [Discogs API documentation](https://www.discogs.com/developers/#page:database)
+
+
+### Beatport, Jamendo and Spotify US
+
+These three opt-in services use schema 2 and need application credentials. Discovery reports a local `configured` boolean for each supported provider. Supply credentials in the environment of the calling process. Only the selected service receives its authentication material. Requests send the artist and full title, including the edition. The lookup reads catalog metadata without fetching media URLs from the results.
+
+| Selector and provider name | Credentials | Match and provenance |
+| --- | --- | --- |
+| `beatport` → `Beatport` | `ONETAGGER_BEATPORT_TOKEN`, a provider-issued catalog bearer token | Search one complete page of up to five tracks, then read at most five distinct ID-linked track details. A unique match lacking a nested release label can trigger one additional lookup of the linked release. The credited artists and full mix name must match exactly. A unique match supplies positive decimal track/release IDs, track genre, subgenre in `styles`, and the release label when present. The optional `track_slug` is a single catalog path segment for linking to the track. |
+| `jamendo` → `Jamendo` | `ONETAGGER_JAMENDO_CLIENT_ID`, your Jamendo developer application ID | Search album tracks and standalone singles by artist name and full track name, with up to 25 rows of each type and the provider's full result count. A unique track supplies a positive decimal `track_id`, optional positive decimal album `release_id`, `genre_scope:"track"` and the genres in `musicinfo.tags.genres`. A confirmed single can have an empty release ID. Instruments and descriptive tags stay outside the genre list. |
+| `spotify` → `Spotify US` | `ONETAGGER_SPOTIFY_CLIENT_ID` and `ONETAGGER_SPOTIFY_CLIENT_SECRET` for an authorized developer application | Use the official client-credentials grant and the US track catalog. Check one complete search page of at most ten tracks against the complete, ordered artist names joined by comma-space and the full title. A match supplies 22-character base62 track and album IDs with `genre_scope:"none"`, empty genres and an empty label. These IDs establish a recording reference for review. |
+
+The service controls account eligibility and quotas. Jamendo receives its client ID in the HTTPS query as required by its API. Jamendo requests are spaced at least one second apart. Beatport uses an Authorization header. Spotify uses the app's client ID and secret at its token endpoint, then the returned access token for its US search. Spotify requires the owner of a Development Mode application to have an active Premium subscription. An empty or incomplete page, invalid identifier, wrong edition or multiple distinct exact tracks cannot supply catalog tags. A complete search with zero exact matches returns `no_match`. Incomplete or conflicting results can return `ambiguous`.
+
+Exit status 3 asks callers to wait for the reported cooldown. Exit 4 means Spotify explicitly signaled that the developer application's quota is exhausted. Exit 5 means a new catalog explicitly rejected authentication or access. Stop using that provider until its quota or credentials have been addressed. Other selected catalogs can still run. Configuration and connection errors use exit 1. If an older CLI rejects `lookup-providers` with usage exit 2, `lookup --help` lists the selectors it supports. A lookup CLI without a `--provider` option supports the default MusicBrainz request. The schema 1 MusicBrainz result remains compatible.
+
+Samik081’s beets-beatport4 integration provides public examples of the Beatport search, track and release payloads used to cross-check the adapter’s response fields. They are independent test fixtures. [Track search](https://github.com/Samik081/beets-beatport4/blob/2b4cd07d478336c4bbbba76b97ed525f71a00829/tests/fixtures/search_tracks.json) · [Track detail](https://github.com/Samik081/beets-beatport4/blob/2b4cd07d478336c4bbbba76b97ed525f71a00829/tests/fixtures/track_detail_3001.json) · [Release detail](https://github.com/Samik081/beets-beatport4/blob/2b4cd07d478336c4bbbba76b97ed525f71a00829/tests/fixtures/release_detail.json)
+
+[Beatport API](https://api.beatport.com/v4/docs/) · [Jamendo tracks](https://developer.jamendo.com/v3.0/tracks) · [Jamendo response codes](https://developer.jamendo.com/v3.0/response-codes) · [Spotify client credentials](https://developer.spotify.com/documentation/web-api/tutorials/client-credentials-flow) · [Spotify search](https://developer.spotify.com/documentation/web-api/reference/search) · [Spotify quota modes](https://developer.spotify.com/documentation/web-api/concepts/quota-modes)
+
+### Local file inspection
+
+OneTagger 2.6.0 advertises `"file_inspection": 1` in the offline `lookup-providers --json` response. To inspect a file, pass one UTF-8 JSON object to `inspect-file --json` on standard input and close the stream. The request accepts a single `path` containing the absolute path to a regular file, up to 64 KiB for the complete JSON request. The default reads embedded tags with the format's tag reader. WAV tag reading seeks across the audio chunk, including when the metadata follows a large recording.
+
+```sh
+printf '%s\n' '{"path":"/music/Sample.flac"}' | onetagger-cli inspect-file --json --check-audio
+```
+
+The result below shows an embedded edition and a two-second stereo stream with a matching FLAC MD5 digest.
+
+```json
+{
+  "schema": 1,
+  "embedded": {"status":"read","artist":"Example Artist","title":"Sample","version":"Dub Mix","isrc":"USAAA2600001","bpm":"128","key":"Am"},
+  "recognition": {"status":"not_requested"},
+  "audio": {"status":"decoded","frames":88200,"channels":2,"sample_rate":44100,"checksum_verified":true}
+}
+```
+
+- `embedded.status` is `read` or `unreadable`. Optional tag values are strings. Treat a missing or null value as absent. Vorbis comments in FLAC and Ogg can use `VERSION` or `SUBTITLE`. Distinct edition values set `version_conflict: true`. Review those values before choosing a catalog title. A readable tag can contain only some of the fields.
+- `--recognize` sends a fingerprint from up to twelve seconds near the middle of the file to Shazam. It uses the recording to obtain an artist, title and optional ISRC. Status is `matched`, `no_match` for a completed recognition with no hits, `unavailable` when a fingerprint or usable response could not be obtained, or `not_requested` by default. Compare this result with the file's tags and edition. The fingerprint request transmits the signature and its timing along with the provider client's request metadata. File contents, paths and embedded tags stay local.
+- `--check-audio` decodes the selected stream locally. Status is `decoded`, `failed` with a short diagnostic when available, or `not_checked` by default. A successful check reports the native sample rate in Hz, channel count and decoded PCM frames per channel. The verifier checks declared audio lengths where available, Ogg page sequences and CRCs, MPEG Layer III frame coverage, and FLAC's decoded-audio MD5 when stored. `checksum_verified` is true only if a checksum of the decoded samples matched. Formats without an end-to-end audio checksum can contain altered but decodable samples. A stream with no declared length can end on a valid frame boundary after being shortened. Speex tags can be read, while its playback codec is unsupported.
+- The three results are independent. File inspection writes a single JSON report on stdout with exit code 0, including when a component reports a failure. Invalid input, a missing file or a detected file change during inspection produces exit code 1 and a diagnostic on stderr. CLI usage errors use exit code 2. Inspection opens no application profile and writes no tags or sidecar files. Catalog lookup is a separate command.
