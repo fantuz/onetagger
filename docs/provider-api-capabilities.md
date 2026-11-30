@@ -142,6 +142,8 @@ Each invocation queries one service. Callers can retain evidence separately by c
 
 Run `onetagger-cli lookup-providers --json` to list the installed lookup adapters. The offline schema 1 response has a `providers` array containing each CLI `id` and a local `configured` boolean. A configured credential still needs to be accepted by the provider.
 
+Provider entries can also report an integer `lookup_delay_ms` for the minimum wait already enforced inside a one-shot CLI invocation before its first catalog request. Older CLIs and adapters without this capability omit the field. Provider limits and cooldowns still apply. For example, the US and UK iTunes storefronts share an Apple request budget.
+
 Use `--provider itunes-gb` to search songs in the UK storefront. The schema 2 provider name is `iTunes GB`. The US storefront keeps the original `iTunes` name. Both storefronts use Apple's request allowance.
 
 Use `--provider discogs` with a personal Discogs token in the `ONETAGGER_DISCOGS_TOKEN` environment variable. The CLI reads the token for this invocation and sends it in the authorization header to the Discogs API. The search sends the artist and full track title. It checks up to three release tracklists. A complete search and a single exact artist, edition title and track position are required. Compilations need a credited track artist. Broad searches and conflicting editions return `ambiguous` without tags.

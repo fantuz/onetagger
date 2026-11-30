@@ -12,6 +12,7 @@ use std::{
 };
 
 const PAGE_SIZE: usize = 25;
+pub const LOOKUP_INITIAL_DELAY_MS: u64 = 500;
 
 #[derive(Deserialize)]
 struct NamedArtist {
@@ -220,7 +221,7 @@ pub fn run(input: impl Read, output: impl Write) -> Result<()> {
     // Each CLI process starts with an empty pacer. Keep sequential invocations within
     // the same conservative request spacing used by the ordinary Deezer source.
     COOLDOWN.check()?;
-    std::thread::sleep(Duration::from_millis(500));
+    std::thread::sleep(Duration::from_millis(LOOKUP_INITIAL_DELAY_MS));
     lookup(request, output, &COOLDOWN, |path, params| {
         let response = client
             .get(format!("https://api.deezer.com{path}"))

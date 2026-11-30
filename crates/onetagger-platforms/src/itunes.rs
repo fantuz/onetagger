@@ -6,6 +6,7 @@ use crate::request_pacer::RequestPacer;
 
 static COOLDOWN: ProviderCooldown = ProviderCooldown::new();
 static PACER: RequestPacer = RequestPacer::new();
+const MAX_REQUESTS_PER_MINUTE: i16 = 20;
 use std::time::Duration;
 use chrono::NaiveDate;
 use reqwest::blocking::{Client, Response};
@@ -31,7 +32,7 @@ impl ITunes {
                 .build()
                 .unwrap(),
             slowdown: 2,
-            rate_limit: 20,
+            rate_limit: MAX_REQUESTS_PER_MINUTE,
         }
     }
 
@@ -39,7 +40,10 @@ impl ITunes {
     fn get(&mut self, path: &str, query: &[(&str, &str)]) -> Result<Response, Error> {
         debug!("iTunes GET: {}", path);
         COOLDOWN.check()?;
-        PACER.wait_per_minute(self.rate_limit.clamp(1, 20) as u16, self.slowdown);
+        PACER.wait_per_minute(
+            self.rate_limit.clamp(1, MAX_REQUESTS_PER_MINUTE) as u16,
+            self.slowdown,
+        );
         COOLDOWN.check()?;
 
         // Do request
