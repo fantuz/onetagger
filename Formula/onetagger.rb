@@ -1,7 +1,7 @@
 class Onetagger < Formula
   desc "Music library tagging application and command-line tools"
   homepage "https://github.com/fantuz/onetagger"
-  url "https://github.com/fantuz/onetagger.git", tag: "v2.6.3"
+  url "https://github.com/fantuz/onetagger.git", tag: "v2.6.4"
   license "GPL-3.0-only"
 
   depends_on "cmake" => :build

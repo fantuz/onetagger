@@ -68,11 +68,54 @@ fn tags(path: &Path) -> Value {
     result
 }
 
+fn shazam_track_url(key: &str, url: &str) -> Option<String> {
+    if key.starts_with('0')
+        || !key.bytes().all(|byte| byte.is_ascii_digit())
+        || key.parse::<u64>().is_err()
+    {
+        return None;
+    }
+    let url = url.split(['?', '#']).next()?;
+    let path = url
+        .strip_prefix("https://www.shazam.com/")
+        .or_else(|| url.strip_prefix("https://shazam.com/"))?;
+    let (route, path) = path.split_once('/')?;
+    let (id, slug) = path.split_once('/')?;
+    if !matches!(route, "song" | "track")
+        || id != key
+        || slug.len() > 200
+        || !slug.bytes().any(|byte| byte.is_ascii_alphanumeric())
+        || !slug
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    {
+        return None;
+    }
+    Some(format!("https://www.shazam.com/song/{id}/{slug}"))
+}
+
 fn recognition(result: Result<(ShazamTrack, u128)>) -> Value {
     match result {
         Ok((hit, _)) if text(&hit.title).is_some() && text(&hit.subtitle).is_some() => {
-            json!({"status":"matched","artist":text(&hit.subtitle),"title":text(&hit.title),
-                "isrc":hit.isrc.as_deref().and_then(text)})
+            let mut report = json!({
+                "status": "matched",
+                "artist": text(&hit.subtitle),
+                "title": text(&hit.title),
+                "isrc": hit.isrc.as_deref().and_then(text),
+            });
+            if let Some(genre) = hit
+                .genres
+                .as_ref()
+                .and_then(|genres| genres.primary.as_deref())
+                .and_then(text)
+                .filter(|genre| genre.len() <= 128)
+            {
+                report["primary_genre"] = genre.into();
+            }
+            if let Some(url) = shazam_track_url(&hit.key, &hit.url) {
+                report["track_url"] = url.into();
+            }
+            report
         }
         Err(e) if e.downcast_ref::<ShazamNoMatch>().is_some() => json!({"status":"no_match"}),
         _ => json!({"status":"unavailable"}),
@@ -249,10 +292,12 @@ mod tests {
             true,
             Some(|_: &Path| {
                 Ok((
-                    serde_json::from_value(
-                        json!({"title":"Sample (Radio Edit)", "subtitle":"Second Artist",
-                "key":"1", "sections":[], "url":"", "isrc":"USAAA2600002"}),
-                    )?,
+                    serde_json::from_value(json!({
+                        "title": "Sample (Radio Edit)", "subtitle": "Second Artist",
+                        "key": "42", "sections": [],
+                        "url": "https://shazam.com/track/42/sample-radio_edit?referrer=test#details",
+                        "isrc": "USAAA2600002", "genres": {"primary": "  Electronic  "},
+                    }))?,
                     2000,
                 ))
             }),
@@ -265,8 +310,11 @@ mod tests {
         );
         assert_eq!(
             result["recognition"],
-            json!({"status":"matched","artist":"Second Artist",
-            "title":"Sample (Radio Edit)","isrc":"USAAA2600002"})
+            json!({
+                "status": "matched", "artist": "Second Artist", "title": "Sample (Radio Edit)",
+                "isrc": "USAAA2600002", "primary_genre": "Electronic",
+                "track_url": "https://www.shazam.com/song/42/sample-radio_edit",
+            })
         );
         assert_eq!(result["audio"]["checksum_verified"], true);
         assert_eq!(fs::read(&path)?, before);
@@ -287,6 +335,65 @@ mod tests {
             assert_eq!(result["embedded"]["version"], "Dub Mix");
         }
         Ok(())
+    }
+
+    #[test]
+    fn invalid_or_absent_shazam_evidence_does_not_hide_a_match() -> Result<()> {
+        let expected = json!({"status":"matched","artist":"Artist","title":"Song","isrc":null});
+        for id in [
+            "",
+            "0",
+            "042",
+            "+42",
+            " 42",
+            "42/11",
+            "４２",
+            "18446744073709551616",
+        ] {
+            let payload = json!({
+                "title": "Song", "subtitle": "Artist", "key": id,
+                "sections": [], "url": format!("https://www.shazam.com/song/{id}/song"),
+            });
+            let hit = serde_json::from_value(payload.clone())?;
+            assert_eq!(recognition(Ok((hit, 2000))), expected, "{id}");
+
+            for genre in ["".to_owned(), "Elec\ntronic".to_owned(), "é".repeat(65)] {
+                let mut payload = payload.clone();
+                payload["genres"] = json!({"primary": genre});
+                let hit = serde_json::from_value(payload)?;
+                assert_eq!(recognition(Ok((hit, 2000))), expected);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn shazam_track_links_require_a_matching_id_and_a_safe_provider_slug() {
+        let canonical = "https://www.shazam.com/song/6812477273/flower-in-a-hurricane";
+        assert_eq!(
+            shazam_track_url("6812477273", canonical).as_deref(),
+            Some(canonical)
+        );
+        for url in [
+            "",
+            "http://www.shazam.com/song/42/song",
+            "https://www.shazam.com.example.test/song/42/song",
+            "https://www.shazam.com@example.test/song/42/song",
+            "https://www.shazam.com:443/song/42/song",
+            "https://www.shazam.com/album/42/song",
+            "https://www.shazam.com/song/43/song",
+            "https://www.shazam.com/song/042/song",
+            "https://www.shazam.com/song/42",
+            "https://www.shazam.com/track/42/",
+            "https://www.shazam.com/song/42/-_",
+            "https://www.shazam.com/song/42/one/two",
+            "https://www.shazam.com/song/42/%2e%2e",
+            "https://www.shazam.com/song/42/chanson-é",
+        ] {
+            assert_eq!(shazam_track_url("42", url), None, "{url}");
+        }
+        let too_long = format!("https://www.shazam.com/song/42/{}", "x".repeat(201));
+        assert!(shazam_track_url("42", &too_long).is_none());
     }
 
     #[test]
