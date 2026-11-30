@@ -97,7 +97,7 @@
                 <q-card flat>
                     <div class='row'>
                         <div class='col q-mt-sm q-pt-xs text-left q-pl-md'>
-                            <q-btn v-if='providerPaces.length' icon='mdi-speedometer' round color='teal' class='text-black'
+                            <q-btn v-if='$1t.taggerStatus.value.providerPaces.size' icon='mdi-speedometer' round color='teal' class='text-black'
                                 :aria-label="t('autotag.providerPace')" data-testid='provider-pace'>
                                 <q-tooltip>{{ t('autotag.providerPace') }}</q-tooltip>
                                 <q-menu max-height='50vh'>
@@ -144,7 +144,7 @@
             :disable="retrySeconds > 0 || $1t.taggerStatus.value.retrySubmitting" @click="retryLookups">
             {{ retrySeconds > 0 ? t('autotag.retryWait', { seconds: retrySeconds }) : t('autotag.retryLookups', { count: $1t.taggerStatus.value.retryFiles }) }}
         </q-btn>
-        <q-virtual-scroll :items-size='statuses.length' :items-fn='visibleStatuses' :class='{"status-list": !$1t.taggerStatus.value.done, "status-list-done": $1t.taggerStatus.value.done}'>
+        <q-virtual-scroll :items-size='$1t.taggerStatus.value.results.length(filter)' :items-fn='visibleStatuses' :class='{"status-list": !$1t.taggerStatus.value.done, "status-list-done": $1t.taggerStatus.value.done}'>
             <template v-slot="{item}: {item: StatusGroup<TaggingStatusWrap>}">
                 <q-item :key='item.path'>
                     <q-item-section>
@@ -206,7 +206,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { get1t } from '../scripts/onetagger.js';
 import type { TaggingStatusWrap } from '../scripts/autotagger';
-import { newestPage, type StatusGroup } from '../scripts/statusindex';
+import type { StatusFilter, StatusGroup } from '../scripts/statusindex';
 
 const $q = useQuasar();
 const $1t = get1t();
@@ -214,7 +214,7 @@ const $router = useRouter();
 const time = ref('0:00');
 const paceClock = ref(performance.now());
 const wallClock = ref(Date.now());
-const filter = ref<string | undefined>(undefined);
+const filter = ref<StatusFilter>();
 const stopping = ref(false);
 let timeInterval: any = undefined;
 
@@ -286,7 +286,7 @@ async function retryLookups() {
 }
 
 // Toggle status filter
-function toggleFilter(name: string) {
+function toggleFilter(name: StatusFilter) {
     if (filter.value == name) {
         filter.value = undefined;
         return;
@@ -312,13 +312,7 @@ function goQT(successful: boolean) {
     $router.push('/quicktag');
 }
 
-const statuses = computed(() => {
-    const rows = $1t.taggerStatus.value.results.rows;
-    if (!filter.value) return rows;
-    if (filter.value === 'retry') return rows.filter(row => row.state === 'partial' || row.state === 'deferred');
-    return rows.filter(row => row.state === filter.value);
-});
-const visibleStatuses = (from: number, size: number) => newestPage(statuses.value, from, size);
+const visibleStatuses = (from: number, size: number) => $1t.taggerStatus.value.results.page(from, size, filter.value);
 
 
 onMounted(() => {

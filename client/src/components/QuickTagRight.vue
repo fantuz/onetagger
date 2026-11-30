@@ -55,7 +55,7 @@
 
 <script lang='ts' setup>
 import { useI18n } from 'vue-i18n';
-import { ref } from 'vue';
+import { nextTick, ref } from 'vue';
 import { get1t } from '../scripts/onetagger.js';
 
 const $1t = get1t();
@@ -82,9 +82,7 @@ function sortValues() {
 const addNewTagRef = ref<any>();
 function showNewTag(i: number) {
     newTag.value = i;
-    setTimeout(() => {
-        addNewTagRef.value[0].focus();
-    }, 25);
+    nextTick(() => addNewTagRef.value?.[0]?.focus());
 }
 
 // Adding new tag

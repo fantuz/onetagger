@@ -40,8 +40,8 @@ jobs:
           node-version: '24'
           cache: pnpm
           cache-dependency-path: client/pnpm-lock.yaml
-      - name: Test provider pace, status counters and locale negotiation
-        run: node --experimental-strip-types --test ci/provider_pace.test.ts ci/status_index.test.ts ci/requests.test.ts ci/i18n_runtime.test.ts
+      - name: Test client-side logic
+        run: node --experimental-strip-types --test ci/*.test.ts
       - name: Build and typecheck locked frontend
         run: |
           pnpm --dir client install --frozen-lockfile

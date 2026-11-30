@@ -374,6 +374,7 @@
 </template>
 
 <script lang='ts' setup>
+import '../assets/file-browser.css';
 import { useI18n } from 'vue-i18n';
 import { translateBackendMessage } from '../i18n';
 const { t } = useI18n({ useScope: 'global' });
@@ -899,24 +900,6 @@ onUnmounted(() => {
 </script>
 
 <style>
-.te-file {
-    padding: 2px;
-    padding-left: 4px;
-    border-radius: 8px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    overflow: hidden;
-}
-.te-file:hover {
-    background-color: #111312;
-}
-.path-display {
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    overflow: hidden;
-    direction: rtl;
-    text-align: left;
-}
 .albumart {
     min-width: 128px;
     width: 128px;

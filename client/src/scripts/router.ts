@@ -1,10 +1,9 @@
 import { createRouter, createWebHashHistory } from 'vue-router';
 
 import Index from '../views/Index.vue';
-import TagEditor from '../views/TagEditor.vue';
-import Renamer from '../views/Renamer.vue';
 
-// Required for hot reload, idk why it broke
+const TagEditor = () => import('../views/TagEditor.vue');
+const Renamer = () => import('../views/Renamer.vue');
 const AutotaggerStatus = () => import('../views/AutotaggerStatus.vue');
 const Autotagger = () => import('../views/Autotagger.vue');
 const QuickTag = () => import('../views/QuickTag.vue');

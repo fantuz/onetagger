@@ -20,7 +20,7 @@ class OneTagger {
     info: Ref<AppInfo> = ref({}) as Ref<AppInfo>;
     config: Ref<AutotaggerConfig> = ref(new AutotaggerConfig());
     lock: Ref<{ locked: boolean }> = ref({ locked: false });
-    player: Ref<Player> = ref(new Player(this));
+    player: Ref<Player> = ref(new Player());
     quickTag: Ref<QuickTag> = ref(new QuickTag());
     settings: Ref<Settings> = ref(new Settings());
     spotify: Ref<Spotify> = ref(new Spotify());

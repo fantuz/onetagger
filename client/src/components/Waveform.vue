@@ -1,126 +1,95 @@
 <template>
-<div dir='ltr'>
-    <div class='row items-center justify-between q-pr-lg'>
-        <span class='q-pr-sm monospace q-pb-xs'>{{time}}</span>
+<div dir="ltr">
+    <div class="row items-center justify-between q-pr-lg">
+        <span class="q-pr-sm monospace q-pb-xs">{{duration(displayPosition * player.duration)}}</span>
 
-        <div 
-            ref='waveform' 
-            @mouseover='onHover' 
-            @mouseleave="hover = false" 
-            @click='seek'
-            :style='waveformBackground'
-            class='waveform' 
-        >
-            <span v-for='(wave, i) in $1t.player.value.waveform' class='wavefont' :key='wave + i'>
-                {{waveChar(wave)}}
-            </span>
-        </div>
+        <div
+            ref="waveform"
+            class="waveform"
+            @mousemove="onHover"
+            @mouseleave="clearHover"
+            @click="seek"
+            :style="waveformStyle"
+        ><span class="wavefont" aria-hidden="true">{{glyphs}}</span></div>
 
-        <span class='q-pl-sm monospace q-pb-xs'>{{duration($1t.player.value.duration)}}</span>
-
+        <span class="q-pl-sm monospace q-pb-xs">{{duration(player.duration)}}</span>
     </div>
 </div>
 </template>
 
-<script lang='ts' setup>
-import { getCssVar, setCssVar } from 'quasar';
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+<script lang="ts" setup>
+import { computed, onUnmounted, ref } from 'vue';
 import { get1t } from '../scripts/onetagger';
 
 const $1t = get1t();
-const hover = ref(false);
-const pos = ref(0);
-const waveform = ref<any>();
+const player = $1t.player;
+const waveform = ref<HTMLElement>();
+const hoverPosition = ref<number>();
+const playPosition = computed(() => Math.max(0, Math.min(1, player.value.position / player.value.duration)));
+const displayPosition = computed(() => hoverPosition.value ?? playPosition.value);
+const glyphs = computed(() => player.value.waveform.map(wave =>
+    String.fromCharCode(0x100 + Math.min(Math.round((wave + 0.05) * 100), 100))
+).join(''));
 
-// Generate wave character
-function waveChar(wave: number) {
-    return String.fromCharCode(0x100 + Math.min(Math.round((wave + 0.05) * 100), 100));
+const waveformStyle = computed(() => ({
+    '--wave-low': Math.min(playPosition.value, displayPosition.value) * 100 + '%',
+    '--wave-high': Math.max(playPosition.value, displayPosition.value) * 100 + '%',
+    '--wave-preview': ($1t.settings.value.primaryColor ?? '#00d2bf').slice(0, 7) + '70',
+}));
+
+function waveOffset(clientX: number) {
+    const bounds = waveform.value?.getBoundingClientRect();
+    if (!bounds?.width) return;
+    return Math.max(0, Math.min(1, (clientX - bounds.left) / bounds.width));
 }
 
-function waveOffset(e: MouseEvent) {
-    return (e.pageX - waveform.value.offsetLeft) / waveform.value.clientWidth;
+let hoverFrame: number | undefined;
+let hoverX = 0;
+function onHover(event: MouseEvent) {
+    hoverX = event.clientX;
+    if (hoverFrame !== undefined) return;
+    hoverFrame = requestAnimationFrame(() => {
+        hoverFrame = undefined;
+        hoverPosition.value = waveOffset(hoverX);
+    });
 }
 
-// Mouse hover fill
-function onHover(e: MouseEvent) {
-    hover.value = true;
-    pos.value = waveOffset(e);
+function clearHover() {
+    if (hoverFrame !== undefined) cancelAnimationFrame(hoverFrame);
+    hoverFrame = undefined;
+    hoverPosition.value = undefined;
+}
+onUnmounted(clearHover);
+
+function seek(event: MouseEvent) {
+    const offset = waveOffset(event.clientX);
+    if (offset !== undefined) player.value.seek(Math.round(offset * player.value.duration));
 }
 
-// On click seek
-function seek(e: MouseEvent) {
-    let pos = waveOffset(e) * $1t.player.value.duration;
-    $1t.player.value.seek(Math.round(pos));
+function duration(milliseconds: number) {
+    const seconds = Math.round(milliseconds / 1000);
+    return `${Math.floor(seconds / 60)}:${(seconds % 60).toString().padStart(2, '0')}`;
 }
-
-// Pretty print duration
-function duration(a: number) {
-    let s = Math.round(a / 1000);
-    return `${Math.floor(s / 60)}:${(s % 60).toString().padStart(2, '0')}`
-}
-
-// Update player position
-let interval: any = undefined;
-onMounted(() => {
-    interval = setInterval(() => {
-        if (hover.value) return;
-        pos.value = ($1t.player.value.position / $1t.player.value.duration);
-    }, 300);
-});
-onUnmounted(() => {
-    clearInterval(interval);
-});
-
-const time = computed(() => duration(pos.value * $1t.player.value.duration));
-const waveformBackground = computed(() => {
-    if (!hover.value) {
-        return `background-image: linear-gradient(to right, var(--q-primary) ${pos.value*100}%, #3a3c3c ${pos.value*100}%, #3a3c3c);`;
-    } else {
-        // Calculate light and dark parts
-        let hoverPos = pos.value * 100.0;
-        let audioPos = ($1t.player.value.position / $1t.player.value.duration) * 100.0;
-        setCssVar('primary-dark', `${getCssVar('primary')!.substring(0, 7)}70`);
-        // Generate gradient
-        if (hoverPos > audioPos) {
-            return `background-image: linear-gradient(to right, var(--q-primary) ${audioPos}%, var(--q-primary-dark) ${audioPos}%, var(--q-primary-dark) ${hoverPos}%, #3a3c3c ${hoverPos}%, #3a3c3c);`;
-        } else {
-            return `background-image: linear-gradient(to right, var(--q-primary) ${hoverPos}%, var(--q-primary-dark) ${hoverPos}%, var(--q-primary-dark) ${audioPos}%, #3a3c3c ${audioPos}%, #3a3c3c);`;
-        }
-    }
-
-})
-
 </script>
 
 <style>
-
-@keyframes wave-anim {
-    0% {
-        transform: scale(1, 0.1);        
-    }
-
-    100% {
-        transform: scale(1, 1.0);
-    }
-}
-
 .waveform {
-    /* background: linear-gradient(to right, var(--q-primary) var(--waveform-filled), #3a3c3c var(--waveform-filled), #3a3c3c); */
+    /* rtl:ignore */
+    background-image: linear-gradient(to right,
+        var(--q-primary) var(--wave-low), var(--wave-preview) var(--wave-low),
+        var(--wave-preview) var(--wave-high), #3a3c3c var(--wave-high));
     background-clip: text;
     color: transparent;
     -webkit-background-clip: text;
-	-webkit-text-fill-color: transparent;
+    -webkit-text-fill-color: transparent;
     cursor: pointer;
+    white-space: nowrap;
 }
 
 .wavefont {
     font-family: wavefont, blank !important;
     font-variation-settings: 'wdth' var(--waveform-wave), 'algn' 0.5, 'radi' 30;
     font-size: 40px;
-    margin: 1px;
-    /* display: inline-block; */
-    animation-name: wave-anim;
-    animation-duration: 200ms;
+    letter-spacing: 2px;
 }
-
 </style>

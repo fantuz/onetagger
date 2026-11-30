@@ -1,5 +1,12 @@
 ## Unreleased (fantuz fork)
 
+## 2.6.2 — 2026-11-30
+
+- OneTagger opens the Tag Editor, Renamer, settings and illustrated help on demand. The home background stays still, route changes respect reduced motion, and the Renamer draws its cursor only while editing.
+- The waveform draws its 180 bars as one text run and updates during playback and pointer movement. Browser playback follows the audio element. Native playback stops polling when playback stops.
+- Closing Quick Tag releases the right-hand controls. Reopening settings restores the selected tab.
+- Large Quick Tag folders render just the visible entries. Filtered tagging results page through indexed outcomes. Developer Tools reuses the parsed log as filters change and handles empty or multiline logs.
+
 ## 2.6.1 — 2026-11-30
 
 - Look up Beatport metadata by explicit track ID, release ID, or public track or release URL. Keep the returned catalog identity available for review when local tags are missing. Release lookup checks the credited artist and mix within the requested release.

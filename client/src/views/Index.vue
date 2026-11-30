@@ -2,7 +2,7 @@
 <div class='index-container' oncontextmenu="return false;">
 
     <!-- Background -->
-    <img src='../assets/bg.jpg' class='bg-image' ref='bgImage'>
+    <img src='../assets/bg.jpg' class='bg-image' alt=''>
 
     <!-- Welcome -->
     <div class='flex flex-center column'>
@@ -142,7 +142,6 @@ function help(route: string) {
     max-width: 100%;    
     position: fixed;    
     z-index: -100;    
-    animation: anim 30s infinite;
 }
 .doc-link {
     color: var(--q-primary);
@@ -153,15 +152,4 @@ function help(route: string) {
     text-decoration-line: underline;
 }
 
-@keyframes anim {
-    0% {
-    transform: scale(1,1);
-    }
-    50% {
-    transform: scale(1.05,1.05);
-    }
-    100% {
-    transform: scale(1,1);
-    }
-}
 </style>
