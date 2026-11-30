@@ -79,6 +79,7 @@ class Backend:
         self.reject_stop = False
         self.run_state = {"action": "taggingState", "runId": None}
         self.quick_tracks = []
+        self.quick_folders = {}
         self.hold_library = False
         self.library_socket = None
         self.library_request = None
@@ -153,7 +154,8 @@ class Backend:
                     track["id3"] = None
                 response = {"action": action, "data": track}
             elif action == "quickTagFolder":
-                response = {"action": action, "path": "/music", "files": []}
+                path, files = self.quick_folders.get(data.get("subdir"), ("/music", []))
+                response = {"action": action, "path": path, "files": files}
             elif action == "quickTagLoad":
                 self.library_socket, self.library_request = ws, data
                 if not self.hold_library:
@@ -295,6 +297,31 @@ class BrowserTests(unittest.TestCase):
         finally:
             context.close()
 
+    def test_quicktag_folder_drawer_virtualizes_and_navigates_filtered_entries(self):
+        with self.session() as (page, backend):
+            def entry(name, playlist=False):
+                return {"path": "/music/" + name, "filename": name, "dir": not playlist, "playlist": playlist}
+
+            entries = [entry(f"Folder {i:04d}") for i in range(5000)] + [entry("Set.m3u", True)]
+            backend.quick_folders = {"..": ("/music", entries), "Set.m3u": ("/music/Set.m3u", []),
+                                     "Folder 4999": ("/music/Folder 4999", [])}
+            page.get_by_test_id("nav-quicktag").click()
+            folders = page.get_by_test_id("quicktag-folders")
+            expect(folders.get_by_text("Folder 0000", exact=True)).to_be_visible()
+            self.assertLess(folders.locator(".te-file").count(), 200)
+            folders.evaluate("el => { el.scrollTop = el.scrollHeight; }")
+            playlist = folders.get_by_text("Set.m3u", exact=True)
+            expect(playlist).to_be_visible()
+            self.assertLess(folders.locator(".te-file").count(), 200)
+            playlist.click()
+            expect(folders.locator(".te-file.text-primary")).to_have_text("Set.m3u")
+            drawer = page.locator(".q-drawer").filter(has=folders)
+            drawer.get_by_role("textbox").fill("FOLDER 4999")
+            expect(folders.locator(".te-file")).to_have_count(1)
+            folders.get_by_text("Folder 4999", exact=True).click()
+            expect(drawer.locator(".path-display")).to_have_text("/music/Folder 4999")
+            expect(folders.locator(".te-file")).to_have_count(0)
+
     def test_progressive_quicktag_keeps_rows_and_singleton_timers_bounded(self):
         script = """window.createdIntervals=0; const original=window.setInterval;
             window.setInterval=function(...args){ window.createdIntervals++; return original.apply(this,args); };"""
@@ -323,6 +350,25 @@ class BrowserTests(unittest.TestCase):
             expect(page.get_by_test_id('quicktag-row')).to_have_count(0)
             search.fill('Track 04999')
             expect(page.get_by_test_id('quicktag-row')).to_have_count(1)
+
+    def test_quicktag_sort_preserves_edits_and_search_uses_saved_values(self):
+        with self.session() as (page, backend):
+            backend.quick_tracks = [quick_file(1), quick_file(2)]
+            page.get_by_test_id('nav-quicktag').click()
+            search = page.get_by_role('textbox', name='Search tracks', exact=True)
+            search.fill('Track 000')
+            rows = page.get_by_test_id('quicktag-row')
+            expect(rows).to_have_count(2)
+            rows.get_by_text('Track 00001', exact=True).click()
+            page.locator('.moods .q-chip').filter(has_text='Happy').click()
+            page.get_by_test_id('quicktag-sort-title').click()
+            expect(rows.first).to_contain_text('Track 00002')
+            expect(rows.filter(has_text='Track 00001').locator('.selected-bar')).to_have_count(1)
+            page.keyboard.press('Control+s')
+            expect(page.get_by_text('Track saved!', exact=True)).to_be_visible()
+            search.fill('happy')
+            expect(rows).to_have_count(1)
+            expect(rows.first).to_contain_text('Track 00001')
 
     def test_quicktag_failed_save_retains_changes_and_can_retry(self):
         with self.session() as (page, backend):
@@ -366,11 +412,81 @@ class BrowserTests(unittest.TestCase):
             expect(page.get_by_role('status')).to_have_count(0)
             expect(page.get_by_text('Track saved!', exact=True)).to_be_visible()
 
+    # Track both legacy display clock cadences independently of wall-clock delays.
+    @staticmethod
+    def interval_probe(*delays):
+        return "const watchedDelays = " + json.dumps(delays) + """; window.uiIntervals = new Map();
+        const startInterval = window.setInterval, stopInterval = window.clearInterval;
+        window.setInterval = function(callback, delay, ...args) {
+            const id = startInterval.call(window, callback, delay, ...args);
+            if (watchedDelays.includes(delay)) window.uiIntervals.set(id, delay);
+            return id;
+        };
+        window.clearInterval = function(id) {
+            window.uiIntervals.delete(id);
+            stopInterval.call(window, id);
+        };"""
+
+    def test_waveform_reuses_glyphs_and_native_clock_stops_on_pause(self):
+        with self.session(init_script=self.interval_probe(300, 500)) as (page, backend):
+            self.assertEqual(page.evaluate("window.uiIntervals.size"), 0)
+            backend.quick_tracks = [quick_file(), quick_file(1)]
+            page.get_by_test_id('nav-quicktag').click()
+            wave = page.get_by_role('slider', name='Seek back / forwards:')
+            expect(wave).to_be_disabled()
+            self.assertEqual(wave.evaluate('element => element.tabIndex'), -1)
+            page.get_by_test_id('quicktag-row').get_by_text('Track 00000', exact=True).click()
+            expect(wave).to_be_enabled()
+            self.assertEqual(wave.evaluate('element => element.tabIndex'), 0)
+            glyphs = wave.locator('.wavefont')
+            expect(glyphs).to_have_count(1)
+            expect(glyphs).to_have_text(chr(0x100 + 30) * 180)
+            # A positioned ancestor exposes errors from mixing viewport and offset-parent coordinates.
+            wave.evaluate("""element => {
+                element.parentElement.style.position = 'relative';
+                window.waveText = element.querySelector('.wavefont').firstChild;
+            }""")
+            # ArrowUp and ArrowDown normally switch tracks in Quick Tag. A focused slider
+            # handles them once; unrelated keyboard shortcuts still reach Quick Tag.
+            wave.focus()
+            for key, seconds in [('ArrowUp', 1), ('ArrowDown', 0), ('End', 2), ('Home', 0),
+                                 ('ArrowRight', 1), ('ArrowLeft', 0), ('PageUp', 2), ('PageDown', 0)]:
+                wave.press(key)
+                expect(wave).to_have_attribute('aria-valuenow', str(seconds))
+                expect(wave).to_have_attribute('aria-valuetext', f"{seconds} second" + ('' if seconds == 1 else 's'))
+            self.assertEqual([cmd['pos'] for cmd in backend.commands if cmd['action'] == 'playerSeek'],
+                             [1000, 0, 2000, 0, 1000, 0, 2000, 0])
+            self.assertEqual(len([cmd for cmd in backend.commands if cmd['action'] == 'playerLoad']), 1)
+            bounds = wave.bounding_box()
+            x, y = bounds['width'], bounds['height'] / 2
+            clock = wave.locator('..').locator('.monospace').first
+            wave.hover(position={'x': x * 0.1, 'y': y})
+            expect(clock).to_have_text('0:00')
+            wave.hover(position={'x': x * 0.6, 'y': y})
+            expect(clock).to_have_text('0:01')
+            wave.click(position={'x': x * 0.6, 'y': y})
+            page.get_by_role('button', name='Play', exact=True).hover()
+            expect(clock).to_have_text('0:01')
+            seeks = [cmd['pos'] for cmd in backend.commands if cmd['action'] == 'playerSeek']
+            self.assertEqual(len(seeks), 9)
+            self.assertAlmostEqual(seeks[-1], 1200, delta=10)
+            self.assertEqual(page.evaluate("window.uiIntervals.size"), 0)
+            wave.press('Space')  # Play remains a Quick Tag shortcut with the slider focused.
+            page.wait_for_function("() => window.uiIntervals.size === 1")
+            self.assertEqual(page.evaluate("Array.from(window.uiIntervals.values())"), [500])
+            expect(clock).to_have_text('0:00')  # The backend reports its actual playback position.
+            page.get_by_role('button', name='Pause', exact=True).click()
+            page.wait_for_function("() => window.uiIntervals.size === 0")
+            self.assertTrue(glyphs.evaluate('element => element.firstChild === window.waveText'))
+
     def test_browser_audio_uses_a_validated_media_id_and_does_not_start_native_playback(self):
-        probe = """window.playedAudio = []; const original = HTMLMediaElement.prototype.play;
+        probe = self.interval_probe(300, 500) + """window.playedAudio = []; window.browserPlaybackClocks = []; const original = HTMLMediaElement.prototype.play;
             HTMLMediaElement.prototype.play = function(...args) {
                 const result = original.apply(this, args);
-                result.then(() => window.playedAudio.push(this.currentSrc), () => {});
+                result.then(() => {
+                    window.playedAudio.push(this.currentSrc);
+                    window.browserPlaybackClocks.push(window.uiIntervals.size);
+                }, () => {});
                 return result;
             };"""
         with self.session(client_audio=True, init_script=probe) as (page, backend):
@@ -380,6 +496,8 @@ class BrowserTests(unittest.TestCase):
             page.get_by_role('button', name='Play', exact=True).click()
             # The real two-second tone can finish before a slow browser exposes Pause.
             page.wait_for_function('window.playedAudio.length > 0')
+            self.assertEqual(page.evaluate('window.browserPlaybackClocks'), [0])
+            self.assertFalse(any(command['action']=='playerState' for command in backend.commands))
             self.assertTrue(backend.audio_requests)
             self.assertTrue(all(parse_qs(urlsplit(url).query) == {'id': ['fixture-media']} for url in backend.audio_requests))
             self.assertTrue(any(command['action']=='playerLoad' and command.get('clientSide') for command in backend.commands))
@@ -396,6 +514,43 @@ class BrowserTests(unittest.TestCase):
             expect(page.get_by_test_id('quicktag-row').filter(has_text='Track 00001').locator('.selected-bar')).to_be_visible()
             expect(page.get_by_role('button', name='Pause', exact=True)).to_be_visible()
             self.assertEqual(len([command for command in backend.commands if command['action']=='playerPlay']), 2)
+
+    def test_idle_home_and_on_demand_panels(self):
+        with self.session() as (page, _):
+            background = page.locator('.bg-image')
+            self.assertEqual(background.evaluate("el => getComputedStyle(el).animationName"), 'none')
+
+            def script_paths():
+                return set(page.evaluate("""performance.getEntriesByType('resource')
+                    .map(entry => new URL(entry.name).pathname).filter(path => path.endsWith('.js'))"""))
+
+            home_scripts = script_paths()
+            page.get_by_role('button', name='Read more', exact=True).first.click()
+            dialog = page.get_by_role('dialog')
+            expect(dialog.locator('.help-card')).to_be_visible()
+            self.assertTrue(script_paths() - home_scripts, 'Help should load its content on first open')
+            page.keyboard.press('Escape')
+            expect(dialog).to_have_count(0)
+
+            before_settings = script_paths()
+            page.get_by_test_id('settings-open').click()
+            preferences = dialog.get_by_role('tab', name='Preferences', exact=True)
+            preferences.click()
+            self.assertTrue(script_paths() - before_settings, 'Settings should load on first open')
+            page.keyboard.press('Escape')
+            expect(dialog).to_have_count(0)
+            page.get_by_test_id('settings-open').click()
+            expect(preferences).to_have_attribute('aria-selected', 'true')
+            page.keyboard.press('Escape')
+            expect(dialog).to_have_count(0)
+            page.get_by_test_id('nav-quicktag').click()
+            expect(page.get_by_role('button', name='Play', exact=True)).to_be_visible()
+            page.get_by_test_id('nav-home').click()
+            expect(page.get_by_role('button', name='Play', exact=True)).to_have_count(0)
+            page.get_by_test_id('settings-open').click()
+            expect(preferences).to_be_visible()
+            page.keyboard.press('Escape')
+            expect(dialog).to_have_count(0)
 
     def test_only_active_language_catalogs_are_requested(self):
         import re
@@ -607,13 +762,14 @@ class BrowserTests(unittest.TestCase):
             expect(page.get_by_text("/music/partial.mp3", exact=True)).to_be_visible()
 
     def test_retry_waits_for_cooldown_and_submits_the_original_run_once(self):
-        with self.session() as (page, backend):
+        with self.session(init_script=self.interval_probe(1000)) as (page, backend):
             backend.hold_tagging = True
             page.get_by_role("tab", name="Auto tag", exact=True).click()
             page.get_by_text("Input & Tags", exact=True).click()
             page.get_by_label("Path", exact=True).fill("/music")
             page.get_by_role("button", name="Start tagging", exact=True).click()
             expect(page.get_by_role("button", name="Stop tagging", exact=True)).to_be_visible()
+            page.wait_for_function("() => window.uiIntervals.size === 1")
             for name, outcome in [("complete", "ok"), ("waiting", "deferred"), ("partial", "partial")]:
                 backend.tagging_socket.send(json.dumps({"action": "taggingProgress", "status": {
                     "platform": "fixture", "progress": 1, "status": {"status": outcome,
@@ -625,6 +781,8 @@ class BrowserTests(unittest.TestCase):
             retry = page.get_by_test_id("retry-lookups")
             expect(retry).to_be_disabled()
             expect(retry).to_have_text("Retry unfinished lookups · 2")
+            expect(retry).to_be_enabled()
+            page.wait_for_function("() => window.uiIntervals.size === 0")
             retry.click()
             expect(page.get_by_role("button", name="Stop tagging", exact=True)).to_be_visible()
             self.assertEqual([c for c in backend.commands if c["action"] == "retryTagging"],

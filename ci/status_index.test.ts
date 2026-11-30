@@ -26,3 +26,30 @@ test('large runs page newest-first without copying or reversing the underlying h
     assert.deepEqual(newestPage(index.rows, 40000, 20), []);
     assert.equal(index.rows[0].path, '0');
 });
+
+test('filtered pages preserve newest-first order across provider promotions and block boundaries', () => {
+    const index = new StatusIndex();
+    const states: TrackOutcome[] = ['error', 'partial', 'deferred', 'ok', 'skipped'];
+    for (let i = 0; i < 5000; i++) index.record({ status: { path: String(i), status: states[i % states.length] } });
+    for (let i = 0; i < 5000; i += 7) index.record({ status: { path: String(i), status: 'ok' } });
+    for (const filter of [...states, 'retry'] as const) {
+        const matches = index.rows.filter(row => filter === 'retry'
+            ? row.state === 'partial' || row.state === 'deferred' : row.state === filter).reverse();
+        assert.equal(index.length(filter), matches.length);
+        for (const offset of [0, 99, 128, 550, matches.length - 2, matches.length]) {
+            assert.deepEqual(index.page(offset, 44, filter), matches.slice(offset, offset + 44));
+        }
+    }
+});
+
+test('sparse outcomes skip blocks with no matches without reading their rows', () => {
+    const index = new StatusIndex();
+    for (let i = 0; i < 40000; i++) index.record({ status: { path: String(i), status: i === 1 ? 'error' : 'ok' } });
+    let rowReads = 0;
+    index.rows = new Proxy(index.rows, { get(target, key, receiver) {
+        if (typeof key === 'string' && /^\d+$/.test(key)) rowReads++;
+        return Reflect.get(target, key, receiver);
+    } });
+    assert.deepEqual(index.page(0, 1, 'error').map(row => row.path), ['1']);
+    assert.ok(rowReads < 200);
+});

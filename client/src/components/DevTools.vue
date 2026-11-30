@@ -67,12 +67,12 @@
 import { useI18n } from 'vue-i18n';
 const { t } = useI18n({ useScope: 'global' });
 
-import { useDialogPluginComponent, useQuasar } from 'quasar';
+import { useDialogPluginComponent } from 'quasar';
+import { parseLog } from '../scripts/log';
 import { get1t } from '../scripts/onetagger';
 import { computed, onMounted, ref } from 'vue';
 
 const { dialogRef, onDialogHide } = useDialogPluginComponent();
-const $q = useQuasar();
 const $1t = get1t();
 const logRef = ref(null);
 const fullLog = ref(false);
@@ -123,48 +123,8 @@ function levelColor(level: string) {
     }[level];
 }
 
-// Parse the log
-const log = computed(() => {
-    let lines: { time: string, level: string, module: string, line: string, count: number }[] = [];
-    let prev = '';
-    ($1t.info.value.log?.split('\n')??[]).forEach(l => {
-        if (l.match(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d \[INFO|WARN|ERROR|\] /)) {
-            let parts = l.split(' ');
-            let content = parts.slice(4).join(" ");
-            // Deduplicate
-            if (content == prev && prev != '') {
-                lines[lines.length - 1].count += 1;
-                return;
-            }
-
-            // Filter
-            if (lines.length > 0 && !filterLevels.value.includes(lines[lines.length - 1].level)) {
-                lines.pop();
-            }
-
-            prev = content;
-            lines.push({
-                time: `${parts[0]} ${parts[1]}`,
-                level: parts[2].substring(1, parts[2].length - 1),
-                module: parts[3].substring(0, parts[3].length - 1),
-                line: content,
-                count: 1,
-            });
-        } else {
-            // Only this log
-            if (!fullLog.value && l.includes('Starting OneTagger') && lines.length > 1) {
-                lines = lines.slice(lines.length - 1);
-            }
-            lines[lines.length - 1].line += '\n' + l;
-        }
-        
-    });
-    // Filter
-    if (lines.length > 0 && !filterLevels.value.includes(lines[lines.length - 1].level)) {
-        lines.pop();
-    }
-    return lines;
-});
+const parsed = computed(() => parseLog($1t.info.value.log ?? '', fullLog.value));
+const log = computed(() => parsed.value.filter(entry => filterLevels.value.includes(entry.level)));
 
 onMounted(() => {
     $1t.send('getLog');
