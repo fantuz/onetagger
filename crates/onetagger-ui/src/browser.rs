@@ -136,9 +136,10 @@ impl FolderBrowser {
         #[cfg(target_os = "windows")]
         if path.as_ref().to_string_lossy() == "/" {
             use sysinfo::Disks;
-            let disks = Disks::new_with_refreshed_list();
-            let disks = disks.list().iter().map(|d| DirectoryEntry { 
-                path: d.mount_point().to_string_lossy().replace(":\\", ":").into(), children: None 
+            let disks = Disks::new_with_refreshed_list()?;
+            let disks = disks.iter().map(|d| DirectoryEntry {
+                path: d.mount_point().to_string_lossy().replace(":\\", ":").into(),
+                children: None,
             }).collect::<Vec<_>>();
             return Ok(DirectoryEntry {
                 children: Some(disks),

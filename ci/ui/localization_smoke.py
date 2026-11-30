@@ -375,8 +375,10 @@ class LocalizationTests(unittest.TestCase):
             self.dismiss_dialog(dialog)
 
     def test_help_prose_and_rich_slots_follow_language_switches(self):
-        with self.session() as (page, _):
+        # Exercise a language change even for the first locale in the loop.
+        with self.session(saved="fr", expected="fr") as (page, _):
             page.get_by_test_id("nav-autotagger").click()
+            expect(page.get_by_role("checkbox", name="Beatport", exact=True)).to_be_visible()
             for locale in LOCALES:
                 with self.subTest(locale=locale):
                     self.choose_locale(page, locale)
