@@ -568,6 +568,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+    list.invalidate();
     $1t.cancelQuickTagLoad();
     clearTimeout(filterTimer);
     // Save track index if single

@@ -6,7 +6,7 @@
 - The waveform draws its 180 bars as one text run and updates during playback and pointer movement. The seek control supports keyboard navigation and announces the elapsed time to screen readers. Browser playback follows the audio element. Native playback stops polling when playback stops.
 - Closing Quick Tag releases the right-hand controls. Reopening settings restores the selected tab.
 - Quick Tag computes sort keys for new tracks as batches arrive and reuses search fields while typing. Track rows fit the scroll area without measuring on each scroll. Changing the sort preserves unsaved edits.
-- Large Quick Tag folders render just the visible entries. Filtered tagging results page through indexed outcomes. Developer Tools reuses the parsed log as filters change and handles empty or multiline logs.
+- Large Quick Tag folders render just the visible entries. Filtered tagging results page through indexed outcomes. The status clock stops when the run and its retry countdown finish. Developer Tools reuses the parsed log as filters change and handles empty or multiline logs.
 
 ## 2.6.1 — 2026-11-30
 

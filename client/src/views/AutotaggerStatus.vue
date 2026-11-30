@@ -202,7 +202,7 @@ import { useI18n } from 'vue-i18n';
 const { t, locale } = useI18n({ useScope: 'global' });
 import { translateBackendMessage } from '../i18n';
 import { useQuasar } from 'quasar';
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { get1t } from '../scripts/onetagger.js';
 import type { TaggingStatusWrap } from '../scripts/autotagger';
@@ -216,7 +216,6 @@ const paceClock = ref(performance.now());
 const wallClock = ref(Date.now());
 const filter = ref<StatusFilter>();
 const stopping = ref(false);
-let timeInterval: any = undefined;
 
 const providerPaces = computed(() => {
     const status = $1t.taggerStatus.value;
@@ -226,12 +225,15 @@ const providerPaces = computed(() => {
     }));
 });
 
+const rateFormat = computed(() => new Intl.NumberFormat(locale.value, { maximumFractionDigits: 1 }));
+const accuracyFormat = computed(() => new Intl.NumberFormat(locale.value, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+
 function formatRate(value: number) {
-    return new Intl.NumberFormat(locale.value, { maximumFractionDigits: 1 }).format(value);
+    return rateFormat.value.format(value);
 }
 
 function accuracyPercent(value: number) {
-    return new Intl.NumberFormat(locale.value, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value * 100);
+    return accuracyFormat.value.format(value * 100);
 }
 
 function matchReasonLabel(reason: string) {
@@ -315,20 +317,27 @@ function goQT(successful: boolean) {
 const visibleStatuses = (from: number, size: number) => $1t.taggerStatus.value.results.page(from, size, filter.value);
 
 
-onMounted(() => {
-    // Undisable stopping
-    stopping.value = false;
+function updateClock() {
+    const status = $1t.taggerStatus.value;
+    const now = Date.now();
+    wallClock.value = now;
+    if (status.done || !$1t.lock.value.locked) return;
+    paceClock.value = performance.now();
+    const seconds = Math.max(0, Math.floor((now - status.started) / 1000));
+    time.value = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
 
-    // Update timestamp
-    timeInterval = setInterval(() => {
-        const status = $1t.taggerStatus.value;
-        if (status.retryAt > wallClock.value) wallClock.value = Date.now();
-        if (status.done || !$1t.lock.value.locked) return;
-        paceClock.value = performance.now();
-        // Timestamp
-        let s = (Date.now() - $1t.taggerStatus.value.started) / 1000;
-        time.value = `${Math.floor((s/60))}:${Math.round(s%60).toString().padStart(2, '0')}`;
-    }, 1000);
+watch(() => {
+    const status = $1t.taggerStatus.value;
+    return (!status.done && $1t.lock.value.locked) || status.retryAt > wallClock.value;
+}, (active, _previous, onCleanup) => {
+    if (!active) return;
+    updateClock();
+    const timer = window.setInterval(updateClock, 1000);
+    onCleanup(() => window.clearInterval(timer));
+}, { immediate: true });
+
+onMounted(() => {
     // Done callback
     $1t.onTaggingDone = (path) => {
         $q.dialog({
@@ -354,7 +363,6 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
-    clearInterval(timeInterval);
     $1t.onTaggingDone = () => {};
 });
 

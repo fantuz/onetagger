@@ -413,21 +413,23 @@ class BrowserTests(unittest.TestCase):
             expect(page.get_by_text('Track saved!', exact=True)).to_be_visible()
 
     # Track both legacy display clock cadences independently of wall-clock delays.
-    playback_interval_probe = """window.playerIntervals = new Map();
+    @staticmethod
+    def interval_probe(*delays):
+        return "const watchedDelays = " + json.dumps(delays) + """; window.uiIntervals = new Map();
         const startInterval = window.setInterval, stopInterval = window.clearInterval;
         window.setInterval = function(callback, delay, ...args) {
             const id = startInterval.call(window, callback, delay, ...args);
-            if (delay === 300 || delay === 500) window.playerIntervals.set(id, delay);
+            if (watchedDelays.includes(delay)) window.uiIntervals.set(id, delay);
             return id;
         };
         window.clearInterval = function(id) {
-            window.playerIntervals.delete(id);
+            window.uiIntervals.delete(id);
             stopInterval.call(window, id);
         };"""
 
     def test_waveform_reuses_glyphs_and_native_clock_stops_on_pause(self):
-        with self.session(init_script=self.playback_interval_probe) as (page, backend):
-            self.assertEqual(page.evaluate("window.playerIntervals.size"), 0)
+        with self.session(init_script=self.interval_probe(300, 500)) as (page, backend):
+            self.assertEqual(page.evaluate("window.uiIntervals.size"), 0)
             backend.quick_tracks = [quick_file(), quick_file(1)]
             page.get_by_test_id('nav-quicktag').click()
             wave = page.get_by_role('slider', name='Seek back / forwards:')
@@ -468,22 +470,22 @@ class BrowserTests(unittest.TestCase):
             seeks = [cmd['pos'] for cmd in backend.commands if cmd['action'] == 'playerSeek']
             self.assertEqual(len(seeks), 9)
             self.assertAlmostEqual(seeks[-1], 1200, delta=10)
-            self.assertEqual(page.evaluate("window.playerIntervals.size"), 0)
+            self.assertEqual(page.evaluate("window.uiIntervals.size"), 0)
             wave.press('Space')  # Play remains a Quick Tag shortcut with the slider focused.
-            page.wait_for_function("() => window.playerIntervals.size === 1")
-            self.assertEqual(page.evaluate("Array.from(window.playerIntervals.values())"), [500])
+            page.wait_for_function("() => window.uiIntervals.size === 1")
+            self.assertEqual(page.evaluate("Array.from(window.uiIntervals.values())"), [500])
             expect(clock).to_have_text('0:00')  # The backend reports its actual playback position.
             page.get_by_role('button', name='Pause', exact=True).click()
-            page.wait_for_function("() => window.playerIntervals.size === 0")
+            page.wait_for_function("() => window.uiIntervals.size === 0")
             self.assertTrue(glyphs.evaluate('element => element.firstChild === window.waveText'))
 
     def test_browser_audio_uses_a_validated_media_id_and_does_not_start_native_playback(self):
-        probe = self.playback_interval_probe + """window.playedAudio = []; window.browserPlaybackClocks = []; const original = HTMLMediaElement.prototype.play;
+        probe = self.interval_probe(300, 500) + """window.playedAudio = []; window.browserPlaybackClocks = []; const original = HTMLMediaElement.prototype.play;
             HTMLMediaElement.prototype.play = function(...args) {
                 const result = original.apply(this, args);
                 result.then(() => {
                     window.playedAudio.push(this.currentSrc);
-                    window.browserPlaybackClocks.push(window.playerIntervals.size);
+                    window.browserPlaybackClocks.push(window.uiIntervals.size);
                 }, () => {});
                 return result;
             };"""
@@ -539,6 +541,16 @@ class BrowserTests(unittest.TestCase):
             expect(dialog).to_have_count(0)
             page.get_by_test_id('settings-open').click()
             expect(preferences).to_have_attribute('aria-selected', 'true')
+            page.keyboard.press('Escape')
+            expect(dialog).to_have_count(0)
+            page.get_by_test_id('nav-quicktag').click()
+            expect(page.get_by_role('button', name='Play', exact=True)).to_be_visible()
+            page.get_by_test_id('nav-home').click()
+            expect(page.get_by_role('button', name='Play', exact=True)).to_have_count(0)
+            page.get_by_test_id('settings-open').click()
+            expect(preferences).to_be_visible()
+            page.keyboard.press('Escape')
+            expect(dialog).to_have_count(0)
 
     def test_only_active_language_catalogs_are_requested(self):
         import re
@@ -750,13 +762,14 @@ class BrowserTests(unittest.TestCase):
             expect(page.get_by_text("/music/partial.mp3", exact=True)).to_be_visible()
 
     def test_retry_waits_for_cooldown_and_submits_the_original_run_once(self):
-        with self.session() as (page, backend):
+        with self.session(init_script=self.interval_probe(1000)) as (page, backend):
             backend.hold_tagging = True
             page.get_by_role("tab", name="Auto tag", exact=True).click()
             page.get_by_text("Input & Tags", exact=True).click()
             page.get_by_label("Path", exact=True).fill("/music")
             page.get_by_role("button", name="Start tagging", exact=True).click()
             expect(page.get_by_role("button", name="Stop tagging", exact=True)).to_be_visible()
+            page.wait_for_function("() => window.uiIntervals.size === 1")
             for name, outcome in [("complete", "ok"), ("waiting", "deferred"), ("partial", "partial")]:
                 backend.tagging_socket.send(json.dumps({"action": "taggingProgress", "status": {
                     "platform": "fixture", "progress": 1, "status": {"status": outcome,
@@ -768,6 +781,8 @@ class BrowserTests(unittest.TestCase):
             retry = page.get_by_test_id("retry-lookups")
             expect(retry).to_be_disabled()
             expect(retry).to_have_text("Retry unfinished lookups · 2")
+            expect(retry).to_be_enabled()
+            page.wait_for_function("() => window.uiIntervals.size === 0")
             retry.click()
             expect(page.get_by_role("button", name="Stop tagging", exact=True)).to_be_visible()
             self.assertEqual([c for c in backend.commands if c["action"] == "retryTagging"],
