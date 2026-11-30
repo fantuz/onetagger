@@ -1,5 +1,11 @@
 ## Unreleased (fantuz fork)
 
+## 2.6.4 — 2026-11-30
+
+- A matched `inspect-file --recognize` result can include Shazam’s primary genre and a validated link to the recognized recording alongside artist, title and ISRC. These fields come from the same recognition response and are optional in the existing inspection schema. [File inspection protocol](https://github.com/fantuz/onetagger/blob/v2.6.4/docs/provider-api-capabilities.md#local-file-inspection)
+
+[Changes since v2.6.3](https://github.com/fantuz/onetagger/compare/v2.6.3...v2.6.4)
+
 ## 2.6.3 — 2026-11-30
 
 - `lookup-providers --json` exposes the existing minimum wait before the first request for Apple US, Apple UK, MusicBrainz and Deezer through an optional `lookup_delay_ms` field. Applications can account for that wait when scheduling catalog lookups and preserve each service's request limits.
