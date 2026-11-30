@@ -1,5 +1,12 @@
 ## Unreleased (fantuz fork)
 
+## 2.6.1 — 2026-11-30
+
+- Look up Beatport metadata by explicit track ID, release ID, or public track or release URL. Keep the returned catalog identity available for review when local tags are missing. Release lookup checks the credited artist and mix within the requested release.
+- CLI discovery advertises `beatport_id_lookup: 1`. Existing artist/title requests and schema 2 responses continue to work.
+
+[Beatport ID lookup protocol](https://github.com/fantuz/onetagger/blob/v2.6.1/docs/provider-api-capabilities.md#beatport-id-and-url-lookup) · [Changes since v2.6.0](https://github.com/fantuz/onetagger/compare/v2.6.0...v2.6.1)
+
 ## 2.6.0 — 2026-11-29
 
 ### Read-only file identification and audio checks

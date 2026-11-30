@@ -70,7 +70,12 @@ fn main() {
                 let configured = provider.configured();
                 serde_json::json!({"id": provider.to_possible_value().unwrap().get_name(), "configured": configured})
             }).collect();
-            println!("{}", serde_json::json!({"schema": 1, "providers": services, "file_inspection": 1}));
+            println!("{}", serde_json::json!({
+                "schema": 1,
+                "providers": services,
+                "file_inspection": 1,
+                "beatport_id_lookup": 1,
+            }));
         }
         Actions::Lookup { provider, .. } => {
             let (input, output) = (std::io::stdin().lock(), std::io::stdout().lock());
@@ -289,9 +294,9 @@ enum Actions {
         #[clap(long, required = true)]
         json: bool,
     },
-    /// Look up matching catalog metadata using only the artist and edition title on stdin
+    /// Look up catalog metadata from a JSON request on stdin without editing files
     Lookup {
-        /// Read one JSON request and print one JSON result
+        /// Read artist and edition title, or an explicit Beatport selector, and print one JSON result
         #[clap(long, required = true)]
         json: bool,
         /// Service to contact. MusicBrainz preserves the original JSON recording protocol.
