@@ -1,5 +1,7 @@
 ## Unreleased (fantuz fork)
 
+- Update the frontend, Windows disk listing, SQLite and audio decoding dependencies. Patch the Rust `rand` advisory on the 0.8 dependency line.
+
 ## 2.6.4 — 2026-11-30
 
 - A matched `inspect-file --recognize` result can include Shazam’s primary genre and a validated link to the recognized recording alongside artist, title and ISRC. These fields come from the same recognition response and are optional in the existing inspection schema. [File inspection protocol](https://github.com/fantuz/onetagger/blob/v2.6.4/docs/provider-api-capabilities.md#local-file-inspection)
