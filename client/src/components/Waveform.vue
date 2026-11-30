@@ -6,6 +6,15 @@
         <div
             ref="waveform"
             class="waveform"
+            role="slider"
+            :tabindex="canSeek ? 0 : undefined"
+            :aria-disabled="!canSeek"
+            :aria-label="t('quicktag.seek')"
+            aria-valuemin="0"
+            :aria-valuemax="player.duration / 1000"
+            :aria-valuenow="position / 1000"
+            :aria-valuetext="spokenPosition"
+            @keydown="seekWithKeyboard"
             @mousemove="onHover"
             @mouseleave="clearHover"
             @click="seek"
@@ -19,13 +28,27 @@
 
 <script lang="ts" setup>
 import { computed, onUnmounted, ref } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { get1t } from '../scripts/onetagger';
 
+const { t, locale } = useI18n({ useScope: 'global' });
 const $1t = get1t();
 const player = $1t.player;
 const waveform = ref<HTMLElement>();
 const hoverPosition = ref<number>();
-const playPosition = computed(() => Math.max(0, Math.min(1, player.value.position / player.value.duration)));
+const canSeek = computed(() => Boolean(player.value.path) && player.value.duration > 1);
+const position = computed(() => Math.max(0, Math.min(player.value.position, player.value.duration)));
+const playPosition = computed(() => position.value / player.value.duration);
+const spokenUnits = computed(() => ({
+    minutes: new Intl.NumberFormat(locale.value, {style: 'unit', unit: 'minute', unitDisplay: 'long'}),
+    seconds: new Intl.NumberFormat(locale.value, {style: 'unit', unit: 'second', unitDisplay: 'long'}),
+}));
+const elapsedSeconds = computed(() => Math.round(position.value / 1000));
+const spokenPosition = computed(() => {
+    const seconds = elapsedSeconds.value;
+    const tail = spokenUnits.value.seconds.format(seconds % 60);
+    return seconds < 60 ? tail : spokenUnits.value.minutes.format(Math.floor(seconds / 60)) + ', ' + tail;
+});
 const displayPosition = computed(() => hoverPosition.value ?? playPosition.value);
 const glyphs = computed(() => player.value.waveform.map(wave =>
     String.fromCharCode(0x100 + Math.min(Math.round((wave + 0.05) * 100), 100))
@@ -46,6 +69,7 @@ function waveOffset(clientX: number) {
 let hoverFrame: number | undefined;
 let hoverX = 0;
 function onHover(event: MouseEvent) {
+    if (!canSeek.value) return;
     hoverX = event.clientX;
     if (hoverFrame !== undefined) return;
     hoverFrame = requestAnimationFrame(() => {
@@ -62,8 +86,28 @@ function clearHover() {
 onUnmounted(clearHover);
 
 function seek(event: MouseEvent) {
+    if (!canSeek.value) return;
     const offset = waveOffset(event.clientX);
     if (offset !== undefined) player.value.seek(Math.round(offset * player.value.duration));
+}
+
+function seekWithKeyboard(event: KeyboardEvent) {
+    if (!canSeek.value || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    let target = position.value;
+    switch (event.key) {
+        case 'ArrowLeft': case 'ArrowDown': target -= 1000; break;
+        case 'ArrowRight': case 'ArrowUp': target += 1000; break;
+        case 'PageDown': target -= 10000; break;
+        case 'PageUp': target += 10000; break;
+        case 'Home': target = 0; break;
+        case 'End': target = player.value.duration; break;
+        default: return;
+    }
+    // Consume only slider keys. Quick Tag still receives play, save and tag shortcuts.
+    event.preventDefault();
+    event.stopPropagation();
+    clearHover();
+    player.value.seek(target);
 }
 
 function duration(milliseconds: number) {
@@ -84,6 +128,15 @@ function duration(milliseconds: number) {
     -webkit-text-fill-color: transparent;
     cursor: pointer;
     white-space: nowrap;
+}
+
+.waveform:focus-visible {
+    outline: 2px solid var(--q-primary);
+    outline-offset: 2px;
+}
+
+.waveform[aria-disabled="true"] {
+    cursor: default;
 }
 
 .wavefont {
