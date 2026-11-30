@@ -1,5 +1,12 @@
 ## Unreleased (fantuz fork)
 
+## 2.6.3 — 2026-11-30
+
+- `lookup-providers --json` exposes the existing minimum wait before the first request for Apple US, Apple UK, MusicBrainz and Deezer through an optional `lookup_delay_ms` field. Applications can account for that wait when scheduling catalog lookups and preserve each service's request limits.
+- `inspect-file --json --recognize --check-audio` can run the full audio check alongside Shazam recognition on systems with more than one available CPU. The report still includes both results and verifies that the file stayed unchanged during inspection.
+
+[Changes since v2.6.2](https://github.com/fantuz/onetagger/compare/v2.6.2...v2.6.3)
+
 ## 2.6.2 — 2026-11-30
 
 - OneTagger opens the Tag Editor, Renamer, settings and illustrated help on demand. The home background stays still, route changes respect reduced motion, and the Renamer draws its cursor only while editing.

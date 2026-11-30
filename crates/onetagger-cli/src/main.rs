@@ -67,8 +67,14 @@ fn main() {
         }
         Actions::LookupProviders { .. } => {
             let services: Vec<_> = LookupProvider::value_variants().iter().map(|provider| {
-                let configured = provider.configured();
-                serde_json::json!({"id": provider.to_possible_value().unwrap().get_name(), "configured": configured})
+                let mut service = serde_json::json!({
+                    "id": provider.to_possible_value().unwrap().get_name(),
+                    "configured": provider.configured(),
+                });
+                if let Some(delay) = provider.lookup_delay_ms() {
+                    service["lookup_delay_ms"] = delay.into();
+                }
+                service
             }).collect();
             println!("{}", serde_json::json!({
                 "schema": 1,
@@ -252,6 +258,17 @@ enum LookupProvider {
 }
 
 impl LookupProvider {
+    // Minimum delay inside the one-shot command before its first outbound request.
+    fn lookup_delay_ms(self) -> Option<u64> {
+        use onetagger_platforms::{deezer, itunes, musicbrainz};
+        match self {
+            Self::Musicbrainz => Some(musicbrainz::lookup::LOOKUP_INITIAL_DELAY_MS),
+            Self::Itunes | Self::ItunesGb => Some(itunes::lookup::LOOKUP_INITIAL_DELAY_MS),
+            Self::Deezer => Some(deezer::lookup::LOOKUP_INITIAL_DELAY_MS),
+            Self::Discogs | Self::Beatport | Self::Spotify | Self::Jamendo => None,
+        }
+    }
+
     fn configured(self) -> bool {
         match self {
             Self::Discogs => std::env::var("ONETAGGER_DISCOGS_TOKEN").is_ok_and(|t| !t.trim().is_empty()),

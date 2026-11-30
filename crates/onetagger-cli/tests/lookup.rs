@@ -95,6 +95,16 @@ fn discovery_is_offline_profile_free_and_reports_only_credential_presence() {
                 _ => true,
             };
             assert_eq!(row["configured"], expected);
+            let delay = match id {
+                "musicbrainz" => Some(1_000),
+                "itunes" | "itunes-gb" => Some(3_000),
+                "deezer" => Some(500),
+                _ => None,
+            };
+            assert_eq!(
+                row.get("lookup_delay_ms"),
+                delay.map(serde_json::Value::from).as_ref()
+            );
         }
         assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
     }

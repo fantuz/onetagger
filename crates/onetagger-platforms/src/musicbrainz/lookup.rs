@@ -8,6 +8,7 @@ use std::io::{Read, Write};
 use std::time::Duration;
 
 const PAGE_SIZE: usize = 25;
+pub const LOOKUP_INITIAL_DELAY_MS: u64 = 1_000;
 
 fn literal(value: &str) -> String {
     // Each value is one Lucene phrase. Escape its delimiter and escape character.
@@ -208,7 +209,7 @@ pub fn run(input: impl Read, mut output: impl Write) -> Result<()> {
         // Each single-request CLI invocation has a fresh process-local pacer. Space the
         // first GET too so sequential invocations still observe MusicBrainz's 1 Hz quota.
         if first_request {
-            std::thread::sleep(Duration::from_secs(1));
+            std::thread::sleep(Duration::from_millis(LOOKUP_INITIAL_DELAY_MS));
             first_request = false;
         }
         let response = MusicBrainz::response(&client, 1, path, query).map_err(|error| {

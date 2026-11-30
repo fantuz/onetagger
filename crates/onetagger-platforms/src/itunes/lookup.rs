@@ -1,5 +1,5 @@
 //! Read-only iTunes Search API song lookup for the CLI's catalog protocol.
-use super::{client_builder, ITunes};
+use super::{client_builder, ITunes, MAX_REQUESTS_PER_MINUTE};
 use crate::catalog_lookup::{
     identity, read_response, request, valid_text, write, Candidate, Request,
 };
@@ -10,6 +10,7 @@ use std::io::{Read, Write};
 use std::time::Duration;
 
 const LIMIT: usize = 25;
+pub const LOOKUP_INITIAL_DELAY_MS: u64 = 60_000 / MAX_REQUESTS_PER_MINUTE as u64;
 
 #[derive(Clone, Copy)]
 pub enum Storefront {
@@ -143,12 +144,12 @@ pub fn run_in(store: Storefront, input: impl Read, output: impl Write) -> Result
             .redirect(reqwest::redirect::Policy::none())
             .build()?,
         slowdown: 1,
-        rate_limit: 20,
+        rate_limit: MAX_REQUESTS_PER_MINUTE,
     };
     let term = format!("{} {}", input.artist.trim(), input.title.trim());
     // A single CLI request starts a fresh process-local pacer. Space sequential
     // CLI invocations at the provider's 20 requests/minute budget as well.
-    std::thread::sleep(Duration::from_secs(3));
+    std::thread::sleep(Duration::from_millis(LOOKUP_INITIAL_DELAY_MS));
     let response = api.get("/search", &search_query(store, &term, &LIMIT.to_string()))?;
     ensure!(
         response.status().is_success(),

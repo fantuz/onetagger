@@ -79,6 +79,22 @@ fn recognition(result: Result<(ShazamTrack, u128)>) -> Value {
     }
 }
 
+fn verify_audio(path: &Path) -> Value {
+    match onetagger_player::verify_audio(path) {
+        Ok(audio) => json!({
+            "status": "decoded",
+            "frames": audio.frames,
+            "sample_rate": audio.sample_rate,
+            "channels": audio.channels,
+            "checksum_verified": audio.checksum_verified,
+        }),
+        Err(error) => json!({
+            "status": "failed",
+            "detail": error.to_string().chars().take(256).collect::<String>(),
+        }),
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
@@ -124,23 +140,40 @@ fn inspect(
     let original = Handle::from_path(path)?;
     let before = original.as_file().metadata()?;
     let embedded = tags(path);
-    let audio = if check_audio {
-        match onetagger_player::verify_audio(path) {
-            Ok(a) => {
-                json!({"status":"decoded","frames":a.frames,"sample_rate":a.sample_rate,"channels":a.channels,
-                "checksum_verified":a.checksum_verified})
-            }
-            Err(e) => {
-                json!({"status":"failed","detail":e.to_string().chars().take(256).collect::<String>()})
-            }
+    let (audio, recognition) = match (check_audio, recognize) {
+        // Verification and recognition use independent, read-only decoders. Overlap the
+        // full decode with recognition without starting another Shazam request.
+        (true, Some(lookup))
+            if std::thread::available_parallelism().is_ok_and(|cores| cores.get() > 1) =>
+        {
+            std::thread::scope(|scope| -> Result<_> {
+                let verification = std::thread::Builder::new()
+                    .name("verify-audio".into())
+                    .spawn_scoped(scope, || verify_audio(path));
+                match verification {
+                    Ok(worker) => {
+                        let report = recognition(lookup(path));
+                        let audio = worker
+                            .join()
+                            .map_err(|_| anyhow::anyhow!("Audio verification stopped"))?;
+                        Ok((audio, report))
+                    }
+                    Err(_) => Ok((verify_audio(path), recognition(lookup(path)))),
+                }
+            })?
         }
-    } else {
-        json!({"status":"not_checked"})
+        (check_audio, lookup) => (
+            if check_audio {
+                verify_audio(path)
+            } else {
+                json!({"status":"not_checked"})
+            },
+            lookup.map_or_else(
+                || json!({"status":"not_requested"}),
+                |lookup| recognition(lookup(path)),
+            ),
+        ),
     };
-    let recognition = recognize.map_or_else(
-        || json!({"status":"not_requested"}),
-        |lookup| recognition(lookup(path)),
-    );
     let current = Handle::from_path(path).context("File disappeared during inspection")?;
     let after = current.as_file().metadata()?;
     ensure!(
@@ -260,23 +293,24 @@ mod tests {
     fn changed_files_and_invalid_requests_produce_no_partial_report() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("tone.wav");
-        fs::write(
-            &path,
-            include_bytes!("../../onetagger-player/test-fixtures/tone.wav"),
-        )?;
+        let fixture = include_bytes!("../../onetagger-player/test-fixtures/tone.wav");
         let request = json!({"path":path}).to_string();
         let mut output = vec![];
-        let error = inspect(
-            request.as_bytes(),
-            &mut output,
-            false,
-            Some(|path: &Path| {
-                fs::write(path, b"changed during inspection")?;
-                Err(anyhow::anyhow!("offline"))
-            }),
-        )
-        .unwrap_err();
-        assert!(error.to_string().contains("changed"));
+        for check_audio in [false, true] {
+            fs::write(&path, fixture)?;
+            let error = inspect(
+                request.as_bytes(),
+                &mut output,
+                check_audio,
+                Some(|path: &Path| {
+                    fs::write(path, b"changed during inspection")?;
+                    Err(anyhow::anyhow!("offline"))
+                }),
+            )
+            .unwrap_err();
+            assert!(error.to_string().contains("changed"));
+            assert!(output.is_empty());
+        }
         for request in [
             json!({"path":path,"recognize":true}).to_string(),
             json!([path]).to_string(),
