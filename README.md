@@ -151,7 +151,7 @@ For example, this query searches the UK iTunes catalog from a macOS or Linux she
 printf '%s\n' '{"artist":"Kraftwerk","title":"Numbers"}' | onetagger-cli lookup --json --provider itunes-gb
 ```
 
-Version 2.6.0 supports these catalogs. The JSON result distinguishes a match, a complete search with no match and an ambiguous edition.
+Version 2.6.1 supports these catalogs. The JSON result distinguishes a match, a complete search with no match and an ambiguous edition.
 
 | Provider ID | Evidence on a match | Configuration |
 | --- | --- | --- |
@@ -164,6 +164,14 @@ Version 2.6.0 supports these catalogs. The JSON result distinguishes a match, a 
 | `spotify` | Spotify US track and album IDs for the exact recording credit and edition | `ONETAGGER_SPOTIFY_CLIENT_ID` and `ONETAGGER_SPOTIFY_CLIENT_SECRET`, from your authorized developer application |
 
 Set the chosen provider’s variables in the calling application's environment. Use `lookup-providers --json` to check which adapters the installed CLI offers before making a request. recordbox uses these results as catalog evidence alongside local tags. [Protocol, service limits and source fields](docs/provider-api-capabilities.md#recording-metadata-for-related-track-software) · [recordbox](https://github.com/fantuz/recordbox)
+
+For an explicit Beatport track, replace `123456` with the track ID from its Beatport page.
+
+```sh
+printf '%s\n' '{"track_id":"123456"}' | onetagger-cli lookup --json --provider beatport
+```
+
+You can also pass a Beatport track URL as `url`. Supply `artist` or the full edition `title` to check those fields against the catalog. A release ID or release URL requires both fields to identify a specific mix. A track-only ID confirms the catalog item. Review that evidence against the local file before applying tags. [Beatport ID lookup protocol](docs/provider-api-capabilities.md#beatport-id-and-url-lookup)
 
 ## Related projects
 

@@ -151,7 +151,7 @@ A Discogs schema 2 match has `provider="Discogs"`, a numeric `release_id`, and a
 
 ### Beatport, Jamendo and Spotify US
 
-These three opt-in services use schema 2 and need application credentials. Discovery reports a local `configured` boolean for each supported provider. Supply credentials in the environment of the calling process. Only the selected service receives its authentication material. Requests send the artist and full title, including the edition. The lookup reads catalog metadata without fetching media URLs from the results.
+These three opt-in services use schema 2 and need application credentials. Discovery reports a local `configured` boolean for each supported provider. Supply credentials in the environment of the calling process. Only the selected service receives its authentication material. Search requests send the artist and full title, including the edition. The lookup reads catalog metadata without fetching media URLs from the results.
 
 | Selector and provider name | Credentials | Match and provenance |
 | --- | --- | --- |
@@ -166,6 +166,22 @@ Exit status 3 asks callers to wait for the reported cooldown. Exit 4 means Spoti
 Samik081’s beets-beatport4 integration provides public examples of the Beatport search, track and release payloads used to cross-check the adapter’s response fields. They are independent test fixtures. [Track search](https://github.com/Samik081/beets-beatport4/blob/2b4cd07d478336c4bbbba76b97ed525f71a00829/tests/fixtures/search_tracks.json) · [Track detail](https://github.com/Samik081/beets-beatport4/blob/2b4cd07d478336c4bbbba76b97ed525f71a00829/tests/fixtures/track_detail_3001.json) · [Release detail](https://github.com/Samik081/beets-beatport4/blob/2b4cd07d478336c4bbbba76b97ed525f71a00829/tests/fixtures/release_detail.json)
 
 [Beatport API](https://api.beatport.com/v4/docs/) · [Jamendo tracks](https://developer.jamendo.com/v3.0/tracks) · [Jamendo response codes](https://developer.jamendo.com/v3.0/response-codes) · [Spotify client credentials](https://developer.spotify.com/documentation/web-api/tutorials/client-credentials-flow) · [Spotify search](https://developer.spotify.com/documentation/web-api/reference/search) · [Spotify quota modes](https://developer.spotify.com/documentation/web-api/concepts/quota-modes)
+
+### Beatport ID and URL lookup
+
+OneTagger 2.6.1 advertises `"beatport_id_lookup": 1` in the offline `lookup-providers --json` response. Use the same configured `ONETAGGER_BEATPORT_TOKEN` and `lookup --json --provider beatport` command. Add one of these selectors to the standard input JSON object.
+
+| Selector | Example value | Other request fields |
+| --- | --- | --- |
+| `track_id` | `"123456"` | Optional `artist` and `title`. Each supplied field must match the track's complete ordered artist credit or full edition title. |
+| `release_id` | `"234567"` | Required `artist` and `title` identify one specific edition among the release's tracks. |
+| `url` | `"https://www.beatport.com/track/example/123456"` | A track URL follows track rules. A release URL follows release rules. |
+
+IDs are positive decimal strings without leading zeroes. URLs accept HTTPS on `beatport.com` or `www.beatport.com` and use the public `/track/<slug>/<id>` or `/release/<slug>/<id>` path. The CLI extracts the ID and queries the configured catalog endpoint. Without a selector, Beatport retains the artist/title search.
+
+On a track ID match without artist or title, the result identifies the catalog item and supplies its artist and full edition title as evidence for review. The caller should check the relationship to the local file before applying tags. For a release request, the CLI verifies the release ID and checks the complete first page of up to 12 distinct members. Every examined track detail must confirm its track ID and membership in the requested release. It never follows a pagination URL. The selected member's track genre and subgenre and the verified release's label retain their existing schema 2 fields.
+
+A missing requested track or release, conflicting supplied metadata, or a complete release with no exact member returns `no_match`. Multiple exact members, incomplete credits for the edition, or a release whose completeness cannot be established returns `ambiguous`. Both statuses have an empty `candidates` array. Conflicting provider IDs are errors. Existing credential, cooldown and rate-limit handling applies to each request.
 
 ### Local file inspection
 
