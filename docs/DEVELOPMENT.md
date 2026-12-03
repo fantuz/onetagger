@@ -106,11 +106,17 @@ In **Actions → Release validated version → Run workflow**, select `master`. 
 
 The workflow creates a draft first and verifies every uploaded asset before publishing. Rerunning with the same source and artifacts resumes missing uploads without replacing files. Existing published releases are left untouched, and a tag pointing elsewhere is rejected. A new release must be newer than the latest published version, including in manual mode. A draft with unexpected or changed files requires manual inspection and cleanup before retrying; the automation will not delete it or overwrite its assets. A draft-only run reserves its version tag, which the automation will not move, so reserve that version for the reviewed source.
 
-No personal access token or additional secret is required: jobs use the repository's `GITHUB_TOKEN`. Only the publishing job receives `contents: write`, after the read-only source checks. Repository/organization policy must allow that permission and creation of `v*` tags; no ruleset bypass is configured. PR/build jobs remain read-only, and downloaded artifact contents are never executed. The old tag-push publisher is replaced by this single release workflow; pushing a tag alone no longer publishes a release.
+The publishing job uses the repository's `GITHUB_TOKEN` after the read-only source checks. Repository policy must permit `contents: write` and creation of `v*` tags for publication. The publisher verifies downloaded packages as data. Native launch tests run in read-only build jobs.
 
-macOS packages are separate Intel and ARM64 archives. CI applies an ad-hoc signature to each desktop app and verifies it after extracting the ZIP. CI verifies that native binaries do not link unbundled libraries outside the macOS system directories. `.cargo/config.toml` builds liblzma statically. The macOS packager and Windows installer obtain versions from the application manifest; the installer rejects a missing version argument. The Python packaging/release helpers use the standard library, and GitHub runs their regression tests before the native matrix.
+The macOS packager and Windows installer obtain their versions from the application manifest. The installer rejects a missing version argument. `.cargo/config.toml` builds liblzma statically.
 
-Artifact downloads require a GitHub login and expire after 14 days. Published release assets provide permanent downloads. Once the first fork release is published, the README's artifact badge can be replaced with release/download badges.
+### macOS package qualification
+
+The Intel and Apple Silicon downloads each contain a single native architecture. The build checks the GUI and CLI Mach-O deployment targets against the v2.6.4 baselines (10.12 for Intel and 11.0 for ARM64). It sets the app's minimum system version from the binary and checks that both programs link only system libraries. These targets describe the binaries. Native CI runs on macOS 15 Intel and macOS 26 Apple Silicon, with a second launch of the same Apple Silicon ZIPs on macOS 15.
+
+CI signs the finished app ad hoc, extracts the ZIP to a path containing spaces, opens the relocated bundle through LaunchServices and runs the extracted CLI. The GUI check looks for both an onscreen window belonging to that app and the frontend's authenticated session. It checks the bundle signature again after launch. The release manifest records the native signing identifier, architecture, CDHash and SHA-256 of the signed executable. The release verifier reads the ZIP on Linux and matches the executable digest, CPU and bundle metadata to that evidence.
+
+Build artifact downloads require a GitHub login and expire after 14 days. Published release assets provide permanent downloads.
 
 ## Repository references
 
@@ -118,7 +124,8 @@ Downloads, build badges, update checks, and support links point to `fantuz/oneta
 
 ### Homebrew packaging
 
-The project repository is also a Homebrew tap. When preparing a release, update
-the stable tag in `Formula/onetagger.rb` to match `VERSION`. The formula builds
-the frontend and native desktop and CLI executables from that tag. GitHub's
-Homebrew workflow tests the same formula against a source archive of the PR.
+The repository is also a Homebrew tap. The formula builds the frontend and both executables from a published tag and its full Git commit. A version bump leaves the formula on the previous public source until the new release is available. The installed app lives at `$(brew --prefix fantuz/onetagger/onetagger)/libexec/OneTagger.app`. Homebrew signs and verifies it after installation.
+
+The Homebrew workflow tests the checkout recipe and the published source pin on Apple Silicon. The package workflow tests the Intel release ZIP on an Intel runner. The Homebrew checks cover the installed command paths and open the app through a Finder symlink so a broken seal, stale symlink or failed web interface fails qualification.
+
+After a public release, **Pin Homebrew to the published release** checks the release, Git tag and source commit before preparing a formula-only pull request. Review and merge it to update the tap. To retry, run that workflow on `master`. If repository policy prevents GitHub Actions from opening the pull request, the run summary provides a comparison link for opening it manually. Draft releases leave the public pin in place.

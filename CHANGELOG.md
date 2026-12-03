@@ -1,5 +1,7 @@
 ## Unreleased (fantuz fork)
 
+- Homebrew installs a Finder app alongside `onetagger` and `onetagger-cli`. The macOS build opens the packaged app, checks that its web interface starts, and runs the CLI from the release ZIP on Intel and Apple Silicon.
+- On older Intel Macs, the optional restart in browser mode handles app paths that contain spaces and keeps the desktop window available if Terminal access is denied.
 - Update the frontend, Windows disk listing, SQLite and audio decoding dependencies. Patch the Rust `rand` advisory on the 0.8 dependency line.
 
 ## 2.6.4 — 2026-11-30

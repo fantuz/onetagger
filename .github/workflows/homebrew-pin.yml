@@ -1,0 +1,65 @@
+name: Pin Homebrew to the published release
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: onetagger-homebrew-pin
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.repository == 'fantuz/onetagger' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      base: ${{ steps.pin.outputs.base }}
+      branch: ${{ steps.pin.outputs.branch }}
+      tag: ${{ steps.pin.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: pin
+        name: Verify the public source and prepare a formula-only branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: python3 ci/homebrew_pin.py prepare --create-branch
+
+  pull-request:
+    needs: prepare
+    if: needs.prepare.outputs.branch != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Open the pin pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BASE: ${{ needs.prepare.outputs.base }}
+          BRANCH: ${{ needs.prepare.outputs.branch }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          url=$(gh api --method GET "repos/$GH_REPO/pulls" -f state=open -f base="$BASE" \
+            -f head="${GH_REPO%/*}:$BRANCH" --jq '.[0].html_url // empty')
+          if [[ -z "$url" ]]; then
+            if ! url=$(gh pr create --base "$BASE" --head "$BRANCH" --title "Pin Homebrew OneTagger to $TAG" \
+              --body "Updates the formula to the verified source commit published as $TAG." 2>"$RUNNER_TEMP/pr-error"); then
+              cat "$RUNNER_TEMP/pr-error" >&2
+              grep -Eiq 'not permitted|not accessible|forbidden|HTTP 403' "$RUNNER_TEMP/pr-error" || exit 1
+              echo "[Open the pin pull request manually](https://github.com/$GH_REPO/compare/$BASE...$BRANCH?expand=1)." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
+          echo "[Review the Homebrew pin pull request]($url) and approve its checks if GitHub requests approval." >> "$GITHUB_STEP_SUMMARY"

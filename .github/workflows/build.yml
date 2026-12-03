@@ -114,8 +114,8 @@ jobs:
     name: ${{ matrix.name }}
     needs: frontend
     runs-on: ${{ matrix.os }}
-    # Retain 45 minutes for native work, 10 for the ARM scheduler, and setup margin.
-    timeout-minutes: ${{ matrix.artifact == 'macos-arm64' && 60 || 45 }}
+    # The Intel build and cache upload can take 44 minutes before Finder qualification.
+    timeout-minutes: ${{ startsWith(matrix.artifact, 'macos-') && 60 || 45 }}
     env:
       # Keep file/line backtraces without full type/variable debug data in CI.
       # Release profiles and local development defaults are unchanged.
@@ -135,14 +135,23 @@ jobs:
           - name: macOS Intel
             os: macos-15-intel
             artifact: macos-intel
+            arch: x86_64
+            minimum: '10.12'
           - name: macOS ARM64
             os: macos-26
             artifact: macos-arm64
+            arch: arm64
+            minimum: '11.0'
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set the macOS release deployment target
+        if: runner.os == 'macOS'
+        env:
+          TARGET_MINIMUM: ${{ matrix.minimum }}
+        run: echo "MACOSX_DEPLOYMENT_TARGET=$TARGET_MINIMUM" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: frontend
@@ -172,7 +181,7 @@ jobs:
           # Include the virtual workspace manifest and runner image even in
           # fallback keys. The action also hashes rustc, CARGO/RUST env vars,
           # member manifests and dependency versions; no per-commit suffix.
-          shared-key: ${{ matrix.os }}-${{ matrix.artifact }}-${{ hashFiles('Cargo.toml', '.cargo/config.toml', 'rust-toolchain.toml') }}
+          shared-key: ${{ matrix.os }}-${{ matrix.artifact }}-${{ matrix.minimum && format('min{0}-', matrix.minimum) || '' }}${{ hashFiles('Cargo.toml', '.cargo/config.toml', 'rust-toolchain.toml') }}
           cache-bin: 'false'
           cache-workspace-crates: 'false'
           cache-on-failure: 'true'
@@ -286,21 +295,23 @@ jobs:
         run: ./ci/smoke_windows_package.ps1 -Dist dist -Version (Get-Content -Raw VERSION).Trim()
       - name: Package macOS
         if: runner.os == 'macOS'
+        env:
+          MAC_ARCH: ${{ matrix.arch }}
+          PLATFORM: ${{ matrix.artifact }}
         run: |
-          python ci/package_macos.py
-          python - <<'PYTHON'
-          import subprocess
-          for binary in ['target/release/onetagger', 'target/release/onetagger-cli']:
-              libraries = subprocess.check_output(['otool', '-L', binary], text=True)
-              print(libraries)
-              for line in libraries.splitlines()[1:]:
-                  dependency = line.strip().split(' (', 1)[0]
-                  if not dependency.startswith(('/usr/lib/', '/System/Library/')):
-                      raise SystemExit(f'{binary} depends on an unbundled library: {dependency}')
-          PYTHON
+          python ci/package_macos.py --arch "$MAC_ARCH" --minimum "$MACOSX_DEPLOYMENT_TARGET"
           mkdir -p dist
-          bash ci/sign_macos_app.sh target/release/bundle/osx/OneTagger.app dist/OneTagger-${{ matrix.artifact }}.zip
-          zip -j dist/OneTagger-${{ matrix.artifact }}-cli.zip target/release/onetagger-cli
+          bash ci/sign_macos_app.sh target/release/bundle/osx/OneTagger.app "dist/OneTagger-$PLATFORM.zip" "$RUNNER_TEMP/onetagger-signing.json"
+          zip -j "dist/OneTagger-$PLATFORM-cli.zip" target/release/onetagger-cli
+      - name: Open the relocated app and exercise the packaged CLI
+        if: runner.os == 'macOS'
+        timeout-minutes: 5
+        env:
+          MAC_ARCH: ${{ matrix.arch }}
+          PLATFORM: ${{ matrix.artifact }}
+        run: |
+          python ci/smoke_macos_package.py --app-archive "dist/OneTagger-$PLATFORM.zip" \
+            --cli-archive "dist/OneTagger-$PLATFORM-cli.zip" --arch "$MAC_ARCH"
       - name: Generate checksums
         run: |
           python - <<'PY'
@@ -316,7 +327,12 @@ jobs:
       - name: Record release artifact provenance
         env:
           RELEASE_PLATFORM: ${{ matrix.artifact }}
-        run: python ci/release_tools.py manifest "$RELEASE_PLATFORM" dist
+        run: |
+          signing=()
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            signing=(--macos-signing "$RUNNER_TEMP/onetagger-signing.json")
+          fi
+          python ci/release_tools.py manifest "$RELEASE_PLATFORM" dist "${signing[@]}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: onetagger-${{ matrix.artifact }}
@@ -345,6 +361,26 @@ jobs:
             echo 'Cargo timing reports are uploaded separately when available; GitHub step durations include cache transfer and packaging overhead.'
           } >> "$GITHUB_STEP_SUMMARY"
 
+  macos-compatibility:
+    name: Open the Apple Silicon release on macOS 15
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: onetagger-macos-arm64
+          path: dist
+          digest-mismatch: error
+      - name: Verify and open the archives built on macOS 26
+        run: |
+          (cd dist && shasum -a 256 --check SHA256SUMS-macos-arm64.txt)
+          python3 ci/smoke_macos_package.py --arch arm64 --app-archive dist/OneTagger-macos-arm64.zip \
+            --cli-archive dist/OneTagger-macos-arm64-cli.zip
+
   release-assets:
     name: Validate release assets
     needs: build
@@ -368,7 +404,7 @@ jobs:
   checks:
     name: Required checks
     if: always()
-    needs: [frontend, ui, localization, build, release-assets]
+    needs: [frontend, ui, localization, build, macos-compatibility, release-assets]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every platform to pass
@@ -377,5 +413,6 @@ jobs:
           UI: ${{ needs.ui.result }}
           LOCALIZATION: ${{ needs.localization.result }}
           BUILD: ${{ needs.build.result }}
+          MACOS_COMPATIBILITY: ${{ needs.macos-compatibility.result }}
           RELEASE_ASSETS: ${{ needs.release-assets.result }}
-        run: test "$FRONTEND" = success && test "$UI" = success && test "$LOCALIZATION" = success && test "$BUILD" = success && test "$RELEASE_ASSETS" = success
+        run: test "$FRONTEND" = success && test "$UI" = success && test "$LOCALIZATION" = success && test "$BUILD" = success && test "$MACOS_COMPATIBILITY" = success && test "$RELEASE_ASSETS" = success

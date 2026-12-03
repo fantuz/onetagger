@@ -93,3 +93,12 @@ jobs:
           RELEASE_ARTIFACTS: ${{ runner.temp }}/release-artifacts
           PUBLISH_RELEASE: ${{ github.event_name == 'workflow_run' || inputs.publish }}
         run: python3 ci/release.py publish --assets "$RELEASE_ARTIFACTS"
+
+  homebrew:
+    name: Update the tap after publication
+    needs: publish
+    if: github.repository == 'fantuz/onetagger' && (github.event_name == 'workflow_run' || inputs.publish)
+    permissions:
+      contents: write
+      pull-requests: write
+    uses: ./.github/workflows/homebrew-pin.yml

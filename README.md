@@ -115,6 +115,18 @@ Apple provides **Open Anyway** after the launch attempt. For a damaged-file or
 malware alert, check a fresh official download and consult Apple's guidance.
 [Apple's Open Anyway instructions](https://support.apple.com/en-us/102445#openanyway)
 
+To check a downloaded app, run `codesign --verify --deep --strict --verbose=2 "/Applications/OneTagger.app"`. A successful check confirms the bundle's signed contents are intact. If it fails, download a fresh ZIP and check its SHA-256 before opening it.
+
+For releases with an **App signing identity** link, download the manifest from
+the same row as your ZIP. To compare the installed app's CDHash with the Apple
+Silicon manifest in Downloads, run the following command. For an Intel ZIP,
+use `release-manifest-macos-intel.json`. A match prints the manifest's CDHash.
+
+```sh
+cdhash=$(codesign -d --verbose=4 /Applications/OneTagger.app 2>&1 | sed -n 's/^CDHash=//p')
+grep -F "\"cdhash\": \"$cdhash\"" ~/Downloads/release-manifest-macos-arm64.json
+```
+
 ### Linux desktop
 
 If the Linux native window freezes while browser mode works, launch `./onetagger --server --browser` to use the same local backend in your browser. This avoids the native WebKitGTK display path. Include your distribution, WebKitGTK version, GPU and Wayland/X11 session when reporting a native-window issue; browser success alone does not identify its exact cause.
@@ -261,12 +273,18 @@ and compiles OneTagger on your Mac.
 ```sh
 brew tap fantuz/onetagger https://github.com/fantuz/onetagger
 brew install fantuz/onetagger/onetagger
-onetagger
+open "$(brew --prefix fantuz/onetagger/onetagger)/libexec/OneTagger.app"
 ```
 
-The formula tracks the tagged release. Launch `onetagger` from Terminal to open
-the desktop window. Use `onetagger-cli --help` for the command-line interface.
+Upgrading an existing installation uses `brew upgrade fantuz/onetagger/onetagger`.
+The `onetagger` command also opens the desktop window. Use `onetagger-cli --help` for the command-line interface.
 
+To keep OneTagger in your Finder Applications folder across Homebrew upgrades, run this once:
+
+```sh
+mkdir -p "$HOME/Applications"
+ln -s "$(brew --prefix fantuz/onetagger/onetagger)/libexec/OneTagger.app" "$HOME/Applications/OneTagger.app"
+```
 
 Install Rust with rustup, Node.js 24, pnpm 10.11.0, and Xcode Command Line Tools.
 Build on the architecture you intend to run; liblzma is compiled from its locked crate source:

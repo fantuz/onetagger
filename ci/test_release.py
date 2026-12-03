@@ -2,12 +2,16 @@
 
 import base64
 import copy
+import hashlib
 import json
 from pathlib import Path
+import plistlib
+import struct
 import tempfile
 import unittest
 import urllib.error
 from urllib.parse import parse_qs, urlsplit
+import zipfile
 
 import release
 import release_tools as tools
@@ -100,28 +104,50 @@ class FakeGitHub:
             self.branch = "c" * 40
 
 
+def make_macos_app(path, arch, version=VERSION):
+    cpu = {"arm64": 0x0100000C, "x86_64": 0x01000007}[arch]
+    binary = struct.pack("<II", 0xFEEDFACF, cpu) + b"synthetic signed executable"
+    identifier = "com.marekkon5.onetagger"
+    info = {"CFBundleIdentifier": identifier, "CFBundleVersion": version,
+            "CFBundleShortVersionString": version, "CFBundleExecutable": "onetagger"}
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("OneTagger.app/Contents/Info.plist", plistlib.dumps(info))
+        archive.writestr("OneTagger.app/Contents/MacOS/onetagger", binary)
+    return {"architecture": arch, "cdhash": "a" * 40, "executable_sha256": hashlib.sha256(binary).hexdigest(),
+            "identifier": identifier, "signature": "adhoc"}
+
+
 def make_artifacts(root):
     for platform, packages in tools.PACKAGES.items():
         folder = root / ("onetagger-" + platform)
         folder.mkdir()
         for name in packages:
             (folder / name).write_bytes(("synthetic package: " + name).encode())
+        signing = None
+        if platform.startswith("macos-"):
+            arch = "arm64" if platform == "macos-arm64" else "x86_64"
+            signing = make_macos_app(folder / f"OneTagger-{platform}.zip", arch)
         (folder / f"SHA256SUMS-{platform}.txt").write_text(
             "".join(f"{tools.sha256(folder / name)}  {name}\n" for name in sorted(packages)), encoding="utf-8")
-        tools.write_manifest(folder, VERSION, SOURCE, REPO, RUN, platform)
+        tools.write_manifest(folder, VERSION, SOURCE, REPO, RUN, platform, signing)
 
 
 class VersionTests(unittest.TestCase):
     def test_repository_versions_are_synchronized(self):
         tools.checked_version()
 
-    def test_release_body_links_versioned_macos_first_launch_instructions(self):
+    def test_release_body_links_versioned_macos_instructions_and_signing_manifests(self):
         plan = {"marker": "<!-- example -->", "notes": "Release notes", "tag": f"v{VERSION}",
                 "source": SOURCE, "run_id": RUN}
         body = release.release_body(plan, REPO)
         self.assertIn(f"https://github.com/{REPO}/blob/v{VERSION}/README.md#first-launch-on-macos", body)
         self.assertIn("ad-hoc signing", body)
         self.assertIn("Privacy & Security → Open Anyway", body)
+        self.assertIn("CDHash", body)
+        for platform in ("macos-intel", "macos-arm64"):
+            row = next(line for line in body.splitlines() if line.startswith(f"| {platform} |"))
+            url = f"https://github.com/{REPO}/releases/download/v{VERSION}/release-manifest-{platform}.json"
+            self.assertIn(f"[App signing identity]({url})", row)
 
     def test_invalid_and_unpackageable_versions(self):
         for value in ["v1.7.1", "1.7", "1.7.1-rc.1", "1.7.1+build", "01.7.1", "1.7.65536", "1.7.1\n"]:
@@ -134,16 +160,17 @@ class VersionTests(unittest.TestCase):
             with self.subTest(content=content), self.assertRaises(ValueError):
                 tools.release_notes(content, VERSION)
 
-    def test_stale_missing_or_ambiguous_homebrew_pin_blocks_checks_and_bumps(self):
+    def test_future_missing_or_ambiguous_homebrew_pin_blocks_checks_and_bumps(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             (root / "VERSION").write_text("1.7.0\n")
             formula = root / "Formula/onetagger.rb"
             formula.parent.mkdir()
             url = '  url "https://github.com/fantuz/onetagger.git"'
-            valid = url + ', tag: "v1.7.0"'
-            for decl in [url, url + ', tag: "v1.6.0"', url + ', tag: "1.7.0"',
-                         url + ', tag: "v1.7.0-rc1"', valid.replace("fantuz/", "other/"),
+            valid = url + f', tag: "v1.7.0", revision: "{SOURCE}"'
+            for decl in [url, valid.replace("v1.7.0", "v1.7.1"), valid.replace("v1.7.0", "1.7.0"),
+                         valid.replace("v1.7.0", "v1.7.0-rc1"), valid.replace("fantuz/", "other/"),
+                         valid.replace(SOURCE, SOURCE[:7]), url + ', tag: "v1.7.0"',
                          valid + "\n" + valid, "# " + valid]:
                 with self.subTest(decl=decl):
                     formula.write_text(decl + "\n")
@@ -161,7 +188,7 @@ class VersionTests(unittest.TestCase):
             (root / "CHANGELOG.md").write_text("## Unreleased (fantuz fork)\n\n- Fix refresh.\n\n# 1.7.0\nHistorical notes\n")
             formula = root / "Formula/onetagger.rb"
             formula.parent.mkdir()
-            stable = "  url 'https://github.com/fantuz/onetagger.git', tag: 'v1.7.0' # stable"
+            stable = f"  url 'https://github.com/fantuz/onetagger.git', tag: 'v1.7.0', revision: '{SOURCE}' # stable"
             resource = '  resource "extra" do\n    url "https://example.invalid/extra.git", tag: "v1.7.0"\n  end\n'
             formula.write_text("class Onetagger < Formula\n" + stable + "\n" + resource + "end\n")
             for crate in tools.CRATES:
@@ -176,7 +203,7 @@ class VersionTests(unittest.TestCase):
             (root / "Cargo.lock").write_text(lock + foreign)
             tools.bump_version(VERSION, root, "2026-11-16")
             self.assertEqual(tools.checked_version(root), VERSION)
-            self.assertIn(stable.replace("v1.7.0", "v1.7.1"), formula.read_text())
+            self.assertIn(stable, formula.read_text())
             self.assertIn(resource, formula.read_text())
             self.assertIn(foreign, (root / "Cargo.lock").read_text())
             self.assertEqual(tools.release_notes((root / "CHANGELOG.md").read_text(), VERSION), "- Fix refresh.")
@@ -334,6 +361,38 @@ class ArtifactAndPublicationTests(unittest.TestCase):
 
     def test_all_native_packages_and_metadata_are_verified(self):
         self.assertEqual(len(self.verify()), 17)
+
+    def test_signing_metadata_is_required_for_new_macos_artifacts(self):
+        folder = self.root / "onetagger-macos-arm64"
+        path = folder / "release-manifest-macos-arm64.json"
+        original = json.loads(path.read_text())
+        self.assertEqual(original["schema"], 2)
+        signing = original["macos_signing"]
+        changes = [{"cdhash": "0" * 39}, {"cdhash": 42}, {"architecture": "x86_64"},
+                   {"signature": "unsigned"}, {"identifier": "wrong.bundle"}, {"executable_sha256": "f" * 64}]
+        for change in changes:
+            with self.subTest(change=change):
+                path.write_text(json.dumps({**original, "macos_signing": {**signing, **change}}))
+                with self.assertRaises(ValueError):
+                    self.publish(True)
+        for schema in (1, 2):
+            with self.subTest(schema=schema):
+                manifest = {**original, "schema": schema}
+                del manifest["macos_signing"]
+                path.write_text(json.dumps(manifest))
+                with self.assertRaises(ValueError):
+                    self.publish(True)
+        self.assertFalse(self.api.writes)
+
+    def test_archived_executable_and_plist_must_match_native_evidence(self):
+        folder = self.root / "onetagger-macos-intel"
+        path = folder / "OneTagger-macos-intel.zip"
+        for arch, version, error in [("arm64", VERSION, "Mach-O architecture"), ("x86_64", "9.9.9", "version")]:
+            with self.subTest(arch=arch, version=version):
+                signing = make_macos_app(path, arch, version)
+                signing["architecture"] = "x86_64"
+                with self.assertRaisesRegex(ValueError, error):
+                    tools.verify_macos_signing(folder, "macos-intel", VERSION, signing)
 
     def test_tampered_package_fails_before_any_remote_write(self):
         (self.root / "onetagger-linux-x64/OneTagger-linux-x64.tar.gz").write_bytes(b"tampered")
