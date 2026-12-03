@@ -7,20 +7,27 @@ import json
 import os
 from pathlib import Path
 import re
+import struct
+import subprocess
+import sys
 import tomllib
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 CRATES = ("onetagger", "onetagger-cli", "onetagger-shared")
 FORMULA = Path("Formula/onetagger.rb")
 FORMULA_URL = re.compile(r"^  url\b[^\n]*$", re.MULTILINE)
 STABLE_SOURCE = re.compile(r"""  url[ \t]+(["'])https://github\.com/fantuz/onetagger\.git\1[ \t]*,[ \t]*"""
-                           r"""tag:[ \t]*(["'])v(?P<version>[^"']+)\2[ \t]*(?:\#.*)?""")
+                           r"""tag:[ \t]*(["'])v(?P<version>[0-9.]+)\2[ \t]*,[ \t]*"""
+                           r"""revision:[ \t]*(["'])(?P<revision>[0-9a-f]{40})\4[ \t]*(?:\#.*)?""")
 PACKAGES = {
     "linux-x64": {"OneTagger-linux-x64.tar.gz", "OneTagger-linux-x64-cli.tar.gz"},
     "windows-x64": {"OneTagger-windows.exe", "OneTagger-windows-cli.exe", "OneTagger-windows-setup.exe"},
     "macos-intel": {"OneTagger-macos-intel.zip", "OneTagger-macos-intel-cli.zip"},
     "macos-arm64": {"OneTagger-macos-arm64.zip", "OneTagger-macos-arm64-cli.zip"},
 }
+# Thin, little-endian Mach-O architectures produced by the two native Mac jobs.
+MACOS_ARCHES = {"macos-intel": ("x86_64", 0x01000007), "macos-arm64": ("arm64", 0x0100000C)}
 
 
 def version_key(value):
@@ -34,20 +41,22 @@ def version_key(value):
     return parts
 
 
-def formula_pin(formula, version):
+def formula_pin(formula):
     # Match the formula's own stable source. Resource blocks can pin different versions.
     sources = list(FORMULA_URL.finditer(formula))
     if len(sources) == 1:
         pin = STABLE_SOURCE.fullmatch(formula, *sources[0].span())
-        if pin and pin["version"] == version:
-            return pin.span("version")
-    raise ValueError(f"{FORMULA.as_posix()} must have one stable Git source pinned to v{version}")
+        if pin:
+            version_key(pin["version"])
+            return pin
+    raise ValueError(f"{FORMULA.as_posix()} must pin one stable Git source by tag and full commit")
 
 
 def checked_version(root=ROOT):
     version = (root / "VERSION").read_text(encoding="utf-8").strip()
-    version_key(version)
-    formula_pin((root / FORMULA).read_text(encoding="utf-8"), version)
+    pin = formula_pin((root / FORMULA).read_text(encoding="utf-8"))
+    if version_key(pin["version"]) > version_key(version):
+        raise ValueError(f"{FORMULA.as_posix()} pins a newer version than VERSION")
     for crate in CRATES:
         package = tomllib.loads((root / f"crates/{crate}/Cargo.toml").read_text(encoding="utf-8"))["package"]
         if package["version"] != version:
@@ -78,10 +87,8 @@ def bump_version(version, root=ROOT, today=None):
     old = checked_version(root)
     if version_key(version) <= version_key(old):
         raise ValueError("The new version must increase")
-    formula_path = root / FORMULA
-    formula = formula_path.read_text(encoding="utf-8")
-    start, end = formula_pin(formula, old)
-    changes = {formula_path: formula[:start] + version + formula[end:]}
+    # The release commit is known only after publication. Keep the tap installable.
+    changes = {}
     for crate in CRATES:
         path = root / f"crates/{crate}/Cargo.toml"
         content, count = re.subn(r'(?m)^version = "' + re.escape(old) + r'"$',
@@ -129,11 +136,53 @@ def provenance(version, source, repository, run_id, platform):
         raise ValueError("Invalid repository name")
     if not str(run_id).isdigit() or int(run_id) <= 0 or platform not in PACKAGES:
         raise ValueError("Invalid build run or platform")
-    return {"schema": 1, "version": version, "source_commit": source,
+    return {"schema": 2 if platform in MACOS_ARCHES else 1, "version": version, "source_commit": source,
             "repository": repository, "run_id": str(run_id), "platform": platform}
 
 
-def write_manifest(directory, version, source, repository, run_id, platform):
+def verify_macos_signing(directory, platform, version, signing):
+    arch, cpu_type = MACOS_ARCHES[platform]
+    fields = {"architecture", "cdhash", "executable_sha256", "identifier", "signature"}
+    if not isinstance(signing, dict) or set(signing) != fields or not all(isinstance(v, str) for v in signing.values()):
+        raise ValueError(f"Expected signing metadata for {platform}")
+    if (signing["signature"] != "adhoc" or signing["architecture"] != arch or
+            not re.fullmatch("[0-9a-f]{40}", signing["cdhash"]) or
+            not re.fullmatch("[0-9a-f]{64}", signing["executable_sha256"])):
+        raise ValueError(f"Invalid signing metadata for {platform}")
+
+    cargo = tomllib.loads((ROOT / "crates/onetagger/Cargo.toml").read_text(encoding="utf-8"))
+    identifier = cargo["package"]["metadata"]["bundle"]["identifier"]
+    contents = "OneTagger.app/Contents/"
+    plist = contents + "Info.plist"
+    executable = contents + "MacOS/onetagger"
+    with zipfile.ZipFile(directory / f"OneTagger-{platform}.zip") as archive:
+        names = archive.namelist()
+        if names.count(plist) != 1 or names.count(executable) != 1:
+            raise ValueError(f"Expected one bundle property list and executable for {platform}")
+        if archive.getinfo(plist).file_size > 1024 * 1024:
+            raise ValueError(f"Oversized bundle property list for {platform}")
+        raw_plist = archive.read(plist)
+        if sys.platform == "darwin":
+            # Some Homebrew Python builds cannot load the system Expat on Tahoe.
+            output = subprocess.check_output(["/usr/bin/plutil", "-convert", "json", "-o", "-", "-"], input=raw_plist)
+            info = json.loads(output)
+        else:
+            import plistlib
+            info = plistlib.loads(raw_plist)
+        if (not isinstance(info, dict) or signing["identifier"] != identifier or info.get("CFBundleIdentifier") != identifier or
+                info.get("CFBundleExecutable") != "onetagger" or info.get("CFBundleVersion") != version or
+                info.get("CFBundleShortVersionString") != version):
+            raise ValueError(f"Signing metadata or version disagrees with the app bundle for {platform}")
+        # codesign checks the signature on macOS. The release host reads the exact signed bytes.
+        with archive.open(executable) as source:
+            if source.read(8) != struct.pack("<II", 0xFEEDFACF, cpu_type):
+                raise ValueError(f"Unexpected Mach-O architecture for {platform}")
+            source.seek(0)
+            if hashlib.file_digest(source, "sha256").hexdigest() != signing["executable_sha256"]:
+                raise ValueError(f"Signed executable checksum mismatch for {platform}")
+
+
+def write_manifest(directory, version, source, repository, run_id, platform, macos_signing=None):
     manifest = provenance(version, source, repository, run_id, platform)
     checksums = f"SHA256SUMS-{platform}.txt"
     expected = PACKAGES[platform] | {checksums}
@@ -141,6 +190,11 @@ def write_manifest(directory, version, source, repository, run_id, platform):
         raise ValueError(f"Unexpected or missing native packages for {platform}")
     if any(p.is_symlink() or not p.is_file() or p.stat().st_size == 0 for p in directory.iterdir()):
         raise ValueError("Only nonempty regular release files are allowed")
+    if platform in MACOS_ARCHES:
+        verify_macos_signing(directory, platform, version, macos_signing)
+        manifest["macos_signing"] = macos_signing
+    elif macos_signing is not None:
+        raise ValueError("Signing metadata is only expected for macOS")
     manifest["sha256"] = {name: sha256(directory / name) for name in sorted(expected)}
     (directory / f"release-manifest-{platform}.json").write_text(
         json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -164,9 +218,10 @@ def verify_artifacts(directory, version, source, repository, run_id):
             raise ValueError("Only nonempty regular release files are allowed")
         manifest = json.loads((folder / manifest_name).read_text(encoding="utf-8"))
         expected = provenance(version, source, repository, run_id, platform)
-        if {k: v for k, v in manifest.items() if k != "sha256"} != expected:
+        signing = manifest.pop("macos_signing", None) if platform in MACOS_ARCHES else None
+        digests = manifest.pop("sha256", {})
+        if manifest != expected or type(manifest["schema"]) is not int:
             raise ValueError(f"Artifact provenance mismatch for {platform}")
-        digests = manifest.get("sha256", {})
         if set(digests) != packages | {sums_name}:
             raise ValueError("Incomplete artifact digest list")
         for name, digest in digests.items():
@@ -175,6 +230,8 @@ def verify_artifacts(directory, version, source, repository, run_id):
         lines = (folder / sums_name).read_text(encoding="utf-8").splitlines()
         if len(lines) != len(packages) or set(lines) != {f"{digests[n]}  {n}" for n in packages}:
             raise ValueError("Native checksum file does not match the release packages")
+        if platform in MACOS_ARCHES:
+            verify_macos_signing(folder, platform, version, signing)
         assets.extend(folder / name for name in sorted(expected_files))
     return sorted(assets)
 
@@ -188,6 +245,7 @@ def main():
     manifest = sub.add_parser("manifest")
     manifest.add_argument("platform", choices=PACKAGES)
     manifest.add_argument("directory", type=Path)
+    manifest.add_argument("--macos-signing", type=Path, help="JSON signing evidence from the extracted macOS app")
     verify = sub.add_parser("verify")
     verify.add_argument("directory", type=Path)
     args = parser.parse_args()
@@ -199,7 +257,8 @@ def main():
         common = (checked_version(), os.environ["GITHUB_SHA"],
                   os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_RUN_ID"])
         if args.command == "manifest":
-            write_manifest(args.directory, *common, args.platform)
+            signing = json.loads(args.macos_signing.read_text(encoding="utf-8")) if args.macos_signing else None
+            write_manifest(args.directory, *common, args.platform, signing)
         else:
             print("Verified", len(verify_artifacts(args.directory, *common)), "release assets")
 

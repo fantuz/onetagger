@@ -3,36 +3,46 @@ on:
   pull_request:
     paths:
       - 'Formula/onetagger.rb'
-      - '.github/workflows/homebrew.yml'
+      - '.github/workflows/homebrew*.yml'
+      - 'ci/*macos*'
+      - 'ci/homebrew_pin.py'
+      - 'ci/release_tools.py'
+      - 'VERSION'
   workflow_dispatch:
+    inputs:
+      source:
+        description: Source to build on Intel
+        type: choice
+        options: [checkout, published]
+        default: checkout
 
 permissions:
   contents: read
 
+concurrency:
+  group: homebrew-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   source-install:
-    runs-on: macos-26
-    timeout-minutes: 45
+    name: Source install (${{ inputs.source || 'checkout' }}, macOS 15, Intel)
+    runs-on: macos-15-intel
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install and test the formula against this commit
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Verify the published source commit
+        if: inputs.source == 'published'
         env:
-          HOMEBREW_NO_AUTO_UPDATE: '1'
-        run: |
-          set -euo pipefail
-          python3 ci/release_tools.py check
-          version="$(cat VERSION)"
-          archive="$RUNNER_TEMP/onetagger-$version.tar.gz"
-          git archive --format=tar.gz --prefix="onetagger-$version/" HEAD > "$archive"
-          sha="$(shasum -a 256 "$archive" | cut -d ' ' -f 1)"
-          brew tap fantuz/onetagger https://github.com/fantuz/onetagger
-          formula_dir="$(brew --repository fantuz/onetagger)/Formula"
-          mkdir -p "$formula_dir"
-          awk -v archive="$archive" -v sha="$sha" '
-            /^  url[[:blank:]]/ { print "  url \"file://" archive "\""; print "  sha256 \"" sha "\""; next }
-            { print }
-          ' Formula/onetagger.rb > "$formula_dir/onetagger.rb"
-          brew install --build-from-source fantuz/onetagger/onetagger
-          brew test fantuz/onetagger/onetagger
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ci/homebrew_pin.py check
+      - name: Build from source and launch the installed app
+        env:
+          SOURCE: ${{ inputs.source || 'checkout' }}
+          # This hosted image includes Homebrew/core with bottles for Intel Sequoia.
+          HOMEBREW_NO_INSTALL_FROM_API: '1'
+        run: bash ci/test_homebrew_macos.sh "$SOURCE" x86_64

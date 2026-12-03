@@ -181,13 +181,17 @@ def release_body(plan, repository):
     rows = []
     for platform, packages in PACKAGES.items():
         links = " · ".join(f"[{name}]({base}{name})" for name in sorted(packages))
-        rows.append(f"| {platform} | {links} | [SHA-256]({base}SHA256SUMS-{platform}.txt) |")
+        verification = f"[SHA-256]({base}SHA256SUMS-{platform}.txt)"
+        if platform.startswith("macos-"):
+            verification += f" · [App signing identity]({base}release-manifest-{platform}.json)"
+        rows.append(f"| {platform} | {links} | {verification} |")
     return (plan["marker"] + f"\n\n{plan['notes']}\n\n"
-            "## Downloads\n\n| Platform | Packages | Checksums |\n| --- | --- | --- |\n" +
+            "## Downloads\n\n| Platform | Packages | Verification |\n| --- | --- | --- |\n" +
             "\n".join(rows) + "\n\nWindows packages are unsigned. "
             "Linux packages require compatible glibc, ALSA and WebKitGTK 4.1 runtimes.\n\n"
             "### First launch on macOS\n\n"
             "The desktop app uses ad-hoc signing and ships without Apple notarization. "
+            "The signing manifest for your architecture lists the app's CDHash and the SHA-256 of its signed executable. "
             "After verifying the ZIP, try opening OneTagger. If macOS reports that the developer cannot be verified, "
             "dismiss the alert and choose **System Settings → Privacy & Security → Open Anyway**, then confirm **Open**. "
             f"[First-launch instructions]({macos_help})\n\n"

@@ -1,10 +1,18 @@
 ## Unreleased (fantuz fork)
 
-- Update the frontend, Windows disk listing, SQLite and audio decoding dependencies. Patch the Rust `rand` advisory on the 0.8 dependency line.
+## 2.6.5 — 2026-12-03
+
+- Homebrew installs `OneTagger.app` alongside `onetagger` and `onetagger-cli`. You can link the app into your Applications folder to open it from Finder across Homebrew upgrades. The tap moves to v2.6.5 once the formula update for the published tag and its exact commit is merged.
+- On Intel and Apple Silicon, the macOS release checks open the app from the extracted ZIP, confirm its window appears and its web interface connects, and run the extracted CLI. The same Apple Silicon ZIP is checked on macOS 26 and macOS 15.
+- The macOS apps are signed ad hoc and ship without Apple notarization. Each Mac release manifest now records the signing identifier, CDHash and SHA-256 of the signed executable. [First launch and signature verification](https://github.com/fantuz/onetagger/blob/v2.6.5/README.md#first-launch-on-macos)
+- On older Intel Macs, the optional restart in browser mode handles app paths that contain spaces and keeps the desktop window available if Terminal access is denied.
+
+[Changes since v2.6.4](https://github.com/fantuz/onetagger/compare/v2.6.4...v2.6.5)
 
 ## 2.6.4 — 2026-11-30
 
 - A matched `inspect-file --recognize` result can include Shazam’s primary genre and a validated link to the recognized recording alongside artist, title and ISRC. These fields come from the same recognition response and are optional in the existing inspection schema. [File inspection protocol](https://github.com/fantuz/onetagger/blob/v2.6.4/docs/provider-api-capabilities.md#local-file-inspection)
+- Update the frontend, Windows disk listing, SQLite and audio decoding dependencies. Patch the Rust `rand` advisory on the 0.8 dependency line.
 
 [Changes since v2.6.3](https://github.com/fantuz/onetagger/compare/v2.6.3...v2.6.4)
 

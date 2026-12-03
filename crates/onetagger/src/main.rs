@@ -25,9 +25,13 @@ fn main() -> Result<(), Error> {
 
     info!("\n\nStarting OneTagger v{VERSION} Commit: {COMMIT} OS: {}\n\n", std::env::consts::OS);
     
-    // MacOS
+    #[cfg(target_os = "macos")]
     if !cli.server {
-        old_macos_warning().ok();
+        match offer_macos_browser_restart() {
+            Ok(true) => return Ok(()),
+            Ok(false) => {}
+            Err(error) => warn!("Continuing with the desktop window: {error}"),
+        }
     }
             
     // Start
@@ -72,9 +76,14 @@ struct Cli {
     webdriver: bool,
 }
 
-/// Show warning for old macOS
 #[cfg(target_os = "macos")]
-fn old_macos_warning() -> Result<(), Error> {
+const BROWSER_COMMAND_SCRIPT: &str = r#"on browserCommand(executablePath)
+    return (quoted form of executablePath) & " --server --browser"
+end browserCommand"#;
+
+/// Return true when Terminal accepts the requested browser-mode restart.
+#[cfg(target_os = "macos")]
+fn offer_macos_browser_restart() -> Result<bool, Error> {
     use std::process::Command;
     use native_dialog::DialogBuilder;
 
@@ -93,25 +102,39 @@ fn old_macos_warning() -> Result<(), Error> {
             .show()?;
 
         if server_version {
-            Command::new("osascript")
-                .arg("-e")
-                .arg(format!(
-                    "tell application \"Terminal\" to do script \"{} --server --browser\"",
-                    std::env::args().next().unwrap()
-                ))
-                .output()
-                .ok();
-            std::process::exit(0);
+            let output = Command::new("/usr/bin/osascript")
+                .args(["-e", BROWSER_COMMAND_SCRIPT, "-e", r#"on run argv
+                    set launchCommand to browserCommand(item 1 of argv)
+                    tell application id "com.apple.Terminal" to do script launchCommand
+                end run"#])
+                .arg(std::env::current_exe()?)
+                .output()?;
+            anyhow::ensure!(
+                output.status.success(),
+                "Terminal restart failed ({}): {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim(),
+            );
+            return Ok(true);
         }
     }
-    Ok(())
-
+    Ok(false)
 }
 
-/// Show warning for old macOS
-#[cfg(not(target_os = "macos"))]
-fn old_macos_warning() -> Result<(), Error> { Ok(()) }
-
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn browser_restart_quotes_the_relocated_app_path() {
+    let path = "/Volumes/Music Library/OneTagger.app/Contents/MacOS/onetagger";
+    let output = std::process::Command::new("/usr/bin/osascript")
+        .args(["-e", BROWSER_COMMAND_SCRIPT, "-e", "on run argv
+            return browserCommand(item 1 of argv)
+        end run", path])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(String::from_utf8(output.stdout).unwrap().trim_end(),
+               format!("'{path}' --server --browser"));
+}
 
 /// Start webview window
 pub fn start_webview(launch_url: &str, webdriver: bool, #[cfg(target_os = "linux")] software_rendering: bool) -> Result<(), Error> {
