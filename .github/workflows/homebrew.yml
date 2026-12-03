@@ -19,13 +19,17 @@ concurrency:
 
 jobs:
   source-install:
-    name: Source install (${{ matrix.source }}, Apple Silicon)
-    runs-on: macos-26
+    name: Source install (${{ matrix.source }}, ${{ matrix.os }}, Apple Silicon)
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        source: [published, checkout]
+        include:
+          - source: published
+            os: macos-26
+          - source: checkout
+            os: macos-15
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
       HOMEBREW_NO_INSTALL_CLEANUP: '1'
