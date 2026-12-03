@@ -18,8 +18,26 @@ jobs:
     name: Frontend
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      test-homebrew: ${{ steps.tap.outputs.test }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - name: Select Homebrew packaging checks
+        id: tap
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          test_tap=true
+          if [[ -n "$BASE" && ! "$BASE" =~ ^0+$ ]]; then
+            git cat-file -e "$BASE^{commit}" || git fetch --no-tags --depth=1 origin "$BASE"
+            if git diff --quiet "$BASE" HEAD -- Formula/onetagger.rb VERSION '.github/workflows/homebrew*.yml' \
+                .github/workflows/build.yml 'ci/*macos*' ci/homebrew_pin.py ci/release_tools.py; then
+              test_tap=false
+            fi
+          fi
+          echo "test=$test_tap" >> "$GITHUB_OUTPUT"
       - name: Validate GitHub workflow definitions
         run: |
           curl --fail --silent --show-error --location https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz --output "$RUNNER_TEMP/actionlint.tar.gz"
@@ -114,8 +132,8 @@ jobs:
     name: ${{ matrix.name }}
     needs: frontend
     runs-on: ${{ matrix.os }}
-    # The Intel build and cache upload can take 44 minutes before Finder qualification.
-    timeout-minutes: ${{ startsWith(matrix.artifact, 'macos-') && 60 || 45 }}
+    # The Intel build can take 44 minutes. ARM also qualifies the installed source formula.
+    timeout-minutes: ${{ matrix.artifact == 'macos-arm64' && 75 || matrix.artifact == 'macos-intel' && 60 || 45 }}
     env:
       # Keep file/line backtraces without full type/variable debug data in CI.
       # Release profiles and local development defaults are unchanged.
@@ -147,6 +165,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Set the macOS release deployment target
         if: runner.os == 'macOS'
         env:
@@ -312,6 +332,15 @@ jobs:
         run: |
           python ci/smoke_macos_package.py --app-archive "dist/OneTagger-$PLATFORM.zip" \
             --cli-archive "dist/OneTagger-$PLATFORM-cli.zip" --arch "$MAC_ARCH"
+      - name: Verify the published Homebrew source pin
+        if: matrix.artifact == 'macos-arm64' && needs.frontend.outputs.test-homebrew == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ci/homebrew_pin.py check
+      - name: Install and open the published source formula on Apple Silicon
+        if: matrix.artifact == 'macos-arm64' && needs.frontend.outputs.test-homebrew == 'true'
+        timeout-minutes: 40
+        run: bash ci/test_homebrew_macos.sh published arm64
       - name: Generate checksums
         run: |
           python - <<'PY'

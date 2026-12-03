@@ -9,6 +9,12 @@ on:
       - 'ci/release_tools.py'
       - 'VERSION'
   workflow_dispatch:
+    inputs:
+      source:
+        description: Source to build on Intel
+        type: choice
+        options: [checkout, published]
+        default: checkout
 
 permissions:
   contents: read
@@ -19,21 +25,9 @@ concurrency:
 
 jobs:
   source-install:
-    name: Source install (${{ matrix.source }}, ${{ matrix.os }}, Apple Silicon)
-    runs-on: ${{ matrix.os }}
+    name: Source install (${{ inputs.source || 'checkout' }}, macOS 15, Intel)
+    runs-on: macos-15-intel
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - source: published
-            os: macos-26
-          - source: checkout
-            os: macos-15
-    env:
-      HOMEBREW_NO_AUTO_UPDATE: '1'
-      HOMEBREW_NO_INSTALL_CLEANUP: '1'
-      FORMULA: fantuz/onetagger/onetagger
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,48 +35,14 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - name: Check the published release and its source commit
-        if: matrix.source == 'published'
+      - name: Verify the published source commit
+        if: inputs.source == 'published'
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 ci/homebrew_pin.py check
-      - name: Tap this exact checkout
-        run: |
-          set -euo pipefail
-          python3 ci/release_tools.py check
-          brew tap fantuz/onetagger "file://$GITHUB_WORKSPACE"
-          test "$(git -C "$(brew --repository fantuz/onetagger)" rev-parse HEAD)" = "$GITHUB_SHA"
-      - name: Point the checkout test at a checksummed source archive
-        if: matrix.source == 'checkout'
-        run: |
-          set -euo pipefail
-          version="$(cat VERSION)"
-          archive="$RUNNER_TEMP/onetagger-$version.tar.gz"
-          git archive --format=tar.gz --prefix="onetagger-$version/" HEAD > "$archive"
-          sha="$(shasum -a 256 "$archive" | cut -d ' ' -f 1)"
-          awk -v archive="$archive" -v sha="$sha" '
-            /^  url[[:blank:]]/ { print "  url \"file://" archive "\""; print "  sha256 \"" sha "\""; next }
-            { print }
-          ' Formula/onetagger.rb > "$(brew --repository fantuz/onetagger)/Formula/onetagger.rb"
-      - name: Build from source and test the installed formula
-        run: |
-          set -euo pipefail
-          brew install --verbose --build-from-source "$FORMULA"
-          brew test "$FORMULA"
-      - name: Open the installed app from Finder and exercise the linked CLI
-        timeout-minutes: 5
-        run: |
-          set -euo pipefail
-          prefix="$(brew --prefix "$FORMULA")"
-          app="$prefix/libexec/OneTagger.app"
-          cellar_app="$(cd "$app" && pwd -P)"
-          [[ "$(command -v onetagger)" -ef "$app/Contents/MacOS/onetagger" ]]
-          [[ "$(command -v onetagger-cli)" -ef "$prefix/bin/onetagger-cli" ]]
-          mkdir -p "$HOME/Applications"
-          ln -s "$app" "$HOME/Applications/OneTagger.app"
-          chmod -R a-w "$cellar_app"
-          /usr/bin/codesign --verify --deep --strict --verbose=2 "$cellar_app"
-          version="$(brew info --json=v2 "$FORMULA" | python3 -c 'import json, sys; print(json.load(sys.stdin)["formulae"][0]["versions"]["stable"])')"
-          python3 ci/smoke_macos_package.py --app "$HOME/Applications/OneTagger.app" \
-            --cli "$(command -v onetagger-cli)" --arch arm64 --version "$version"
-          /usr/bin/codesign --verify --deep --strict --verbose=2 "$cellar_app"
+      - name: Build from source and launch the installed app
+        env:
+          SOURCE: ${{ inputs.source || 'checkout' }}
+          # This hosted image includes Homebrew/core with bottles for Intel Sequoia.
+          HOMEBREW_NO_INSTALL_FROM_API: '1'
+        run: bash ci/test_homebrew_macos.sh "$SOURCE" x86_64
