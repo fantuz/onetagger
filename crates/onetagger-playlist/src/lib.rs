@@ -28,12 +28,16 @@ impl UIPlaylist {
                 get_files_from_m3u(&m3u, None)
             }
         };
-        // Filter extensions
-        let out = files
-            .iter()
-            .filter(|f| is_audio_file(f))
-            .map(PathBuf::from).collect();
-        Ok(out)
+        // Drag-and-drop supplies a filename and data, not the local parent
+        // directory. Do not resolve against the server's working directory or
+        // silently process just the absolute entries in a mixed playlist.
+        let files: Vec<_> = files.into_iter().filter(|path| is_audio_file(path)).collect();
+        if files.iter().any(|path| !path.is_absolute()) {
+            return Err(anyhow!(
+                "This uploaded playlist contains relative audio paths. Open the playlist by its path on the OneTagger host, or export it with absolute paths and upload it again."
+            ));
+        }
+        Ok(files)
     }
 }
 
@@ -97,6 +101,17 @@ pub fn create_m3u_playlist(paths: &[PathBuf]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uploaded_playlist_rejects_relative_audio_even_if_it_exists_in_the_working_directory() {
+        let relative = PathBuf::from("../onetagger-player/test-fixtures/tone.wav");
+        let absolute = relative.canonicalize().unwrap();
+        let exported = create_m3u_playlist(&[absolute.clone(), relative]);
+        let ui = UIPlaylist { filename: "mix.m3u8".into(), format: PlaylistFormat::M3U,
+            data: format!("data:audio/x-mpegurl;base64,{}", base64::engine::general_purpose::STANDARD.encode(&exported)) };
+        assert!(ui.get_files().unwrap_err().to_string().contains("relative audio paths"));
+        assert_eq!(get_files_from_m3u("tone.wav\r\n", Some(absolute.parent().unwrap().to_owned())), vec![absolute]);
+    }
 
     #[test]
     fn ordinary_paths_and_file_uris_round_trip_independently() {

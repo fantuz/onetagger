@@ -5,6 +5,7 @@
 - Windows Setup no longer force-closes OneTagger. If Windows will not let Setup replace the executable, Setup stops and asks you to close the app and retry. Windows packaging checks that the bundled WebView2 bootstrapper has a valid Microsoft signature.
 - Windows CI checks silent install, a locked executable during upgrade, retry after the lock is released, and uninstall with unrelated files preserved. OneTagger's own Windows binaries remain unsigned; G DATA compatibility has not been verified.
 - Update playback to Rodio 0.23.0 and decoding to Symphonia 0.6.1, including the matching Opus adapter. The player and Shazam fingerprint input now use the new playback source API; WAV previews remain 16-bit PCM.
+- Uploaded M3U playlists with relative audio paths now stop with instructions instead of resolving tracks against the server’s working directory. Opening the playlist by its path on the OneTagger host still resolves entries relative to the playlist.
 - Expand the README credit for Massimiliano Fantuzzi's development, testing, security auditing and release packaging.
 
 [Changes since v2.6.5](https://github.com/fantuz/onetagger/compare/v2.6.5...v2.6.6)
