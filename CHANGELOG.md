@@ -1,5 +1,13 @@
 ## Unreleased (fantuz fork)
 
+## 2.6.6 — 2026-12-05
+
+- Windows Setup no longer force-closes OneTagger. If Windows will not let Setup replace the executable, Setup stops and asks you to close the app and retry. Windows packaging checks that the bundled WebView2 bootstrapper has a valid Microsoft signature.
+- Windows CI checks silent install, a locked executable during upgrade, retry after the lock is released, and uninstall with unrelated files preserved. OneTagger's own Windows binaries remain unsigned; G DATA compatibility has not been verified.
+- Expand the README credit for Massimiliano Fantuzzi's development, testing, security auditing and release packaging.
+
+[Changes since v2.6.5](https://github.com/fantuz/onetagger/compare/v2.6.5...v2.6.6)
+
 ## 2.6.5 — 2026-12-03
 
 - Homebrew installs `OneTagger.app` alongside `onetagger` and `onetagger-cli`. You can link the app into your Applications folder to open it from Finder across Homebrew upgrades. The tap moves to v2.6.5 once the formula update for the published tag and its exact commit is merged.

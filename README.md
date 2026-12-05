@@ -96,6 +96,14 @@ The Windows installer checks for the Microsoft Edge WebView2 Runtime and runs
 the bootstrapper when it is missing. The portable Windows desktop executable
 needs WebView2 installed on the system.
 
+Windows may show a [Microsoft Defender SmartScreen reputation warning](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)
+for unsigned downloads. A G DATA detection or quarantine is a separate event.
+Don't override an antivirus detection. Verify that the download came from
+[GitHub Releases](https://github.com/fantuz/onetagger/releases/latest), compare
+its SHA-256 with `SHA256SUMS-windows-x64.txt`, and record the exact detection
+name and affected file path from the security log. If you believe it is a false
+positive, [submit the exact file to G DATA for review](https://www.gdata.de/help-en/general/GeneralInformation/submitFileAppURL/).
+
 ### First launch on macOS
 
 The desktop bundles use ad-hoc signing and ship without Apple notarization.
@@ -204,7 +212,7 @@ Visit the [upstream website](https://onetagger.github.io/) for tutorials and fea
 
 - Marekkon5 created the original OneTagger application. [Upstream OneTagger](https://github.com/Marekkon5/onetagger)
 - Bas Curtiz contributed the original idea, UI and project support.
-- Massimiliano Fantuzzi maintains this fork’s build pipelines and security audit. [fantuz](https://github.com/fantuz)
+- [Massimiliano Fantuzzi](https://github.com/fantuz) leads this fork’s development and extensive testing, security auditing, and release packaging.
 - SongRec provides Shazam fingerprint generation and recognition. OneTagger uses Marekkon5’s SongRec fork. [SongRec](https://github.com/marin-m/SongRec) · [OneTagger dependency](https://github.com/Marekkon5/SongRec)
 - Symphonia supplies the demuxers, audio decoders and native FLAC verification used by file inspection. Ogg Opus decoding uses libopus through the Symphonia adapter. The container check follows the Xiph Ogg page format. [Symphonia](https://github.com/pdeljanov/Symphonia) · [Opus](https://opus-codec.org/) · [Ogg framing](https://xiph.org/ogg/doc/framing.html)
 - Samik081’s beets-beatport4 fixtures helped validate Beatport catalog response fields. [Pinned fixtures](https://github.com/Samik081/beets-beatport4/tree/2b4cd07d478336c4bbbba76b97ed525f71a00829/tests/fixtures)
