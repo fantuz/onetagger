@@ -107,6 +107,7 @@ interface Playlist {
     data?: string;
     format?: string;
     filename?: string;
+    basePath?: string;
 }
 
 /// Duration from Rust

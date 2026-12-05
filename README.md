@@ -199,7 +199,7 @@ You can also pass a Beatport track URL as `url`. Supply `artist` or the full edi
 
 Its [OneTagger bridge](https://github.com/fantuz/rekordbox-migration-helper/blob/main/docs/AUDIO-MATCHING-AND-ONETAGGER.md#onetagger-handoff) exports a JSON selection manifest or M3U of local music files. Load the manifest in **Auto tag → Input & Tags** to save a results JSON with before/after tags and provider evidence, then import it into the same Helper selection for review. The Helper independently verifies the files and stages only the fields you select. [Bridge instructions and report format](docs/ONETAGGER-RESULTS.md).
 
-For an M3U with relative audio paths, open the playlist by its path on the OneTagger host so paths resolve relative to the playlist folder. When uploading an M3U from a browser, use absolute paths accessible to OneTagger.
+For an M3U with relative audio paths, open the playlist by its path on the OneTagger host so paths resolve relative to the playlist folder. When uploading a playlist from a browser, use absolute audio paths accessible to OneTagger, or use the folder button next to the uploaded playlist to set its base directory on the OneTagger host. Relative entries are never resolved against the server’s working directory.
 
 Run both tools on the same computer. OneTagger writes the audio-file tags; the bridge stages approved fields in Workbench while preserving personal stars, cues and original file references. The original tag-rescan workflow remains available.
 

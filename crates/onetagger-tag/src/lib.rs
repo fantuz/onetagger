@@ -474,6 +474,46 @@ pub enum TagChange {
     ID3Popularimeter { popm: id3::ID3Popularimeter }
 }
 
+/// Optional snapshots of editable Quick Tag values supplied by newer clients.
+/// Older clients and edits outside these fields retain their existing behavior.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TagEditBaseline {
+    rating: Option<u8>,
+    genres: Option<Vec<String>>,
+}
+
+#[cfg(feature = "tag")]
+#[derive(Debug, Serialize)]
+#[serde(tag = "field", rename_all = "camelCase")]
+pub enum TagEditConflict {
+    Rating { baseline: u8, current: u8, desired: u8 },
+    Genre { baseline: Vec<String>, current: Vec<String>, desired: Vec<String> },
+}
+
+#[cfg(feature = "tag")]
+#[derive(Debug)]
+pub struct TagEditConflicts(pub Vec<TagEditConflict>);
+
+#[cfg(feature = "tag")]
+impl std::fmt::Display for TagEditConflicts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Tags changed on disk before the save. ")?;
+        for conflict in &self.0 {
+            match conflict {
+                TagEditConflict::Rating { baseline, current, desired } =>
+                    write!(f, "Rating: was {baseline}, now {current}, your edit {desired}. ")?,
+                TagEditConflict::Genre { baseline, current, desired } =>
+                    write!(f, "Genre: was {baseline:?}, now {current:?}, your edit {desired:?}. ")?,
+            }
+        }
+        write!(f, "Review the file on disk before reapplying your edits.")
+    }
+}
+
+#[cfg(feature = "tag")]
+impl std::error::Error for TagEditConflicts {}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TagChanges {
@@ -481,7 +521,9 @@ pub struct TagChanges {
     pub path: PathBuf,
     separators: TagSeparators,
     id3v24: bool,
-    id3_comm_lang: Option<String>
+    id3_comm_lang: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    baseline: Option<TagEditBaseline>,
 }
 
 #[cfg(feature = "tag")]
@@ -494,6 +536,17 @@ impl TagChanges {
         let mut tag_wrap = Tag::load_file(&self.path, true)?;
         tag_wrap.set_separators(&self.separators);
 
+        // Check all guarded fields against the same on-disk read before
+        // applying even an unguarded change. Do not retry conflicts implicitly.
+        let (skip_rating, skip_genre) = self.preflight(*tag_wrap.tag())?;
+        let effective = self.changes.iter().filter(|change| !matches!(
+            (change, skip_rating, skip_genre),
+            (TagChange::Rating { .. }, true, _) | (TagChange::Genre { .. }, _, true)
+        ));
+        if self.baseline.is_some() && effective.clone().next().is_none() {
+            return Ok(tag_wrap);
+        }
+
         // Format specific changes
         if let Tag::ID3(id3) = &mut tag_wrap {
             id3.set_id3v24(self.id3v24);
@@ -503,7 +556,7 @@ impl TagChanges {
                 }
             }
 
-            for change in self.changes.clone() {
+            for change in effective.clone().cloned() {
                 match change {
                     TagChange::ID3TextValues { tag, value } => id3.set_native_text_values(&tag, value)?,
                     TagChange::ID3Comments {comments} => id3.set_comments(&comments),
@@ -518,7 +571,7 @@ impl TagChanges {
         // Not very efficient, but rarely used and should work
         if let Tag::MP4(mp4) = &mut tag_wrap {
             // Get album art indexes
-            let mut indicies: Vec<usize> = self.changes.iter().filter_map(|c| match c {
+            let mut indicies: Vec<usize> = effective.clone().filter_map(|c| match c {
                 TagChange::RemovePicture {kind} => CoverType::types().iter().position(|k| k == kind),
                 _ => None
             }).collect();
@@ -534,7 +587,7 @@ impl TagChanges {
         let format = tag_wrap.format();
         let tag = tag_wrap.tag_mut();
         // Match changes
-        for change in self.changes.clone() {
+        for change in effective.cloned() {
             match change {
                 TagChange::Raw {tag: t, value} => tag.set_raw(&t, value, true),
                 TagChange::Rating {value} => tag.set_rating(value, true),
@@ -549,6 +602,48 @@ impl TagChanges {
         tag.save_file(self.path.as_path())?;
 
         Ok(tag_wrap)
+    }
+
+    fn preflight(&self, tag: &dyn TagImpl) -> Result<(bool, bool), Error> {
+        let Some(original) = self.baseline.as_ref() else { return Ok((false, false)); };
+        let mut conflicts = Vec::new();
+        let mut skip_rating = false;
+        let mut skip_genre = false;
+        let mut checked_rating = false;
+        let mut checked_genre = false;
+
+        for change in &self.changes {
+            match change {
+                TagChange::Rating { value } if original.rating.is_some() => {
+                    ensure!(!checked_rating, "A guarded save can edit rating only once");
+                    ensure!(*value <= 5, "Rating must be between 0 and 5");
+                    checked_rating = true;
+                    let baseline = original.rating.unwrap_or_default();
+                    let current = tag.get_rating().unwrap_or_default();
+                    skip_rating = current == *value;
+                    if !skip_rating && current != baseline {
+                        conflicts.push(TagEditConflict::Rating { baseline, current, desired: *value });
+                    }
+                }
+                TagChange::Genre { value } if original.genres.is_some() => {
+                    ensure!(!checked_genre, "A guarded save can edit genre only once");
+                    checked_genre = true;
+                    let baseline = original.genres.as_deref().unwrap_or_default();
+                    let current = tag.get_field(Field::Genre).unwrap_or_default();
+                    skip_genre = current == *value;
+                    if !skip_genre && current != baseline {
+                        conflicts.push(TagEditConflict::Genre {
+                            baseline: baseline.to_vec(), current, desired: value.clone(),
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !conflicts.is_empty() {
+            return Err(TagEditConflicts(conflicts).into());
+        }
+        Ok((skip_rating, skip_genre))
     }
 }
 
@@ -629,8 +724,95 @@ mod commit_tests {
     fn changes(path: PathBuf) -> TagChanges {
         TagChanges {
             path, changes: vec![TagChange::Raw { tag: "TIT2".into(), value: vec!["First title".into()] }],
-            separators: TagSeparators::default(), id3v24: true, id3_comm_lang: None,
+            separators: TagSeparators::default(), id3v24: true, id3_comm_lang: None, baseline: None,
         }
+    }
+
+    fn fixture(path: &Path, name: &str) {
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../onetagger-player/test-fixtures").join(name),
+            path,
+        ).unwrap();
+        let mut tag = Tag::load_file(path, true).unwrap();
+        let tag = tag.tag_mut();
+        tag.set_field(Field::Title, vec!["Original title".into()], true);
+        tag.set_field(Field::Genre, vec!["House".into()], true);
+        tag.set_rating(2, true);
+        tag.save_file(path).unwrap();
+    }
+
+    fn guarded(path: &Path) -> TagChanges {
+        let mut edit = changes(path.to_owned());
+        edit.baseline = Some(TagEditBaseline { rating: Some(2), genres: Some(vec!["House".into()]) });
+        edit.changes = vec![TagChange::Rating { value: 4 }, TagChange::Genre { value: vec!["Techno".into()] }];
+        edit
+    }
+
+    #[test]
+    fn guarded_save_reports_all_conflicts_without_writing_any_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("track.mp3");
+        fixture(&path, "tone.mp3");
+        let mut pending = guarded(&path);
+        pending.changes.insert(0, TagChange::Raw {tag: "TIT2".into(), value: vec!["Pending title".into()]});
+        let mut external = Tag::load_file(&path, false).unwrap();
+        external.tag_mut().set_rating(5, true);
+        external.tag_mut().set_field(Field::Genre, vec!["Disco".into()], true);
+        external.tag_mut().save_file(&path).unwrap();
+        let expected = fs::read(&path).unwrap();
+        let error = pending.commit().err().unwrap();
+        let conflicts = &error.downcast_ref::<TagEditConflicts>().unwrap().0;
+        assert!(matches!(&conflicts[..], [
+            TagEditConflict::Rating { baseline: 2, current: 5, desired: 4 },
+            TagEditConflict::Genre { baseline, current, desired }
+        ] if baseline == &["House"] && current == &["Disco"] && desired == &["Techno"]));
+        assert_eq!(fs::read(&path).unwrap(), expected);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn guarded_save_preserves_unrelated_edits_and_does_not_rewrite_identical_values() {
+        for name in ["tone.mp3", "tone.wav", "tone.aiff", "tone.flac", "tone.ogg", "tone.opus", "tone-aac.m4a", "tone-alac.m4a"] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(name);
+            fixture(&path, name);
+            let pending = guarded(&path);
+            let mut external = Tag::load_file(&path, false).unwrap();
+            external.tag_mut().set_field(Field::Title, vec!["New external title".into()], true);
+            // Only genre differs from the requested value when the checked save arrives.
+            external.tag_mut().set_rating(4, true);
+            external.tag_mut().save_file(&path).unwrap();
+            let saved = pending.commit().unwrap();
+            assert_eq!(saved.tag().get_rating(), Some(4), "{name}");
+            assert_eq!(saved.tag().get_field(Field::Title).unwrap(), vec!["New external title"], "{name}");
+            assert_eq!(saved.tag().get_field(Field::Genre).unwrap(), vec!["Techno"], "{name}");
+            let expected = fs::read(&path).unwrap();
+            let modified = fs::metadata(&path).unwrap().modified().unwrap();
+            pending.commit().unwrap();
+            assert_eq!(fs::read(&path).unwrap(), expected, "{name}");
+            assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified, "{name}");
+        }
+    }
+
+    #[test]
+    fn guarded_save_detects_genre_conflict_even_while_rating_is_safe() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("track.flac");
+        fixture(&path, "tone.flac");
+        let pending = guarded(&path);
+        let mut external = Tag::load_file(&path, false).unwrap();
+        external.tag_mut().set_field(Field::Genre, vec!["Disco".into()], true);
+        external.tag_mut().save_file(&path).unwrap();
+        let expected = fs::read(&path).unwrap();
+        assert!(matches!(&pending.commit().err().unwrap().downcast_ref::<TagEditConflicts>().unwrap().0[..],
+            [TagEditConflict::Genre { .. }]));
+        assert_eq!(fs::read(&path).unwrap(), expected);
+        // A client without a baseline can still save with the existing wire format.
+        let mut legacy = pending;
+        legacy.baseline = None;
+        let saved = legacy.commit().unwrap();
+        assert_eq!(saved.tag().get_rating(), Some(4));
+        assert_eq!(saved.tag().get_field(Field::Genre).unwrap(), vec!["Techno"]);
     }
 
     #[test]
@@ -719,7 +901,7 @@ mod commit_tests {
                         start: Some(Duration::from_secs(1)), end: None, text: text.into(), parts: vec![],
                     }]],
                 };
-                let mut tag = file.tag_mut();
+                let tag = file.tag_mut();
                 assert!(!tag.set_lyrics(&lyrics, true, true), "{name}");
                 assert!(tag.set_lyrics(&lyrics, false, overwrite), "{name}");
                 tag.save_file(&path).unwrap();

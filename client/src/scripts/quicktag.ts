@@ -2,6 +2,7 @@ import { toRaw } from "vue";
 import { QuickTagSettings } from "./settings";
 import { FrameName, Keybind } from "./utils";
 import { get1t } from "./onetagger";
+import { copyEditorFields } from "./quicktagedit";
 
 class QuickTag { 
     tracks: QTTrack[] = [];
@@ -284,6 +285,7 @@ class QTTrack implements QuickTagFile {
     originalNote: string;
     custom: string[][] = [];
     originalGenres: string[];
+    readonly diskGenres: readonly string[];
 
     settings: QuickTagSettings;
 
@@ -291,6 +293,7 @@ class QTTrack implements QuickTagFile {
         // Data from backend
         Object.assign(this, data);
         this.settings = settings;
+        this.diskGenres = [...data.genres];
         this.genres = this.processGenreArray(this.genres);
         this.mood = this.getMood();
         this.energy = this.getEnergy();
@@ -307,6 +310,21 @@ class QTTrack implements QuickTagFile {
         }
     } 
     
+    /// Build a fresh editor from the same disk values, not the display genres
+    /// (which may already contain configured subgenres).
+    cloneForEditing(settings: QuickTagSettings): QTTrack {
+        return new QTTrack({
+            path: this.path,
+            format: this.format,
+            title: this.title,
+            ...copyEditorFields(this.artists, this.diskGenres, this.tags),
+            bpm: this.bpm,
+            rating: this.rating,
+            year: this.year,
+            key: this.key,
+        }, settings);
+    }
+
     // Process genres
     processGenreArray(genres: string[]): string[] {
         return genres
@@ -316,18 +334,10 @@ class QTTrack implements QuickTagFile {
 
     // Check if genre was changed
     isGenreChanged(): boolean {
-        // Process both arrays for consistent comparison
-        const currentGenres = [...this.genres]
-            .map(g => g.trim())
-            .filter(g => g.length > 0)
-            .sort()
-            .join(',');
-        const originalGenres = [...this.originalGenres]
-            .map(g => g.trim())
-            .filter(g => g.length > 0)
-            .sort()
-            .join(',');
-        return currentGenres !== originalGenres;
+        const currentGenres = this.processGenreArray(this.genres).sort();
+        const originalGenres = this.processGenreArray(this.originalGenres).sort();
+        return currentGenres.length !== originalGenres.length
+            || currentGenres.some((genre, index) => genre !== originalGenres[index]);
     }
 
     // Process note string
@@ -480,6 +490,7 @@ class QTTrack implements QuickTagFile {
     // Get output tags
     getOutput() {
         let changes = [];
+        const baseline: { rating?: number; genres?: readonly string[] } = {};
         // Mood change
         if (this.getMood() != this.mood) {
             changes.push({
@@ -492,6 +503,7 @@ class QTTrack implements QuickTagFile {
         if (this.getEnergy() != this.energy) {
             // Rating tag
             if (this.settings.energyTag.type == 'rating') {
+                baseline.rating = this.rating ?? 0;
                 changes.push({
                     type: 'rating',
                     value: this.energy??0
@@ -507,6 +519,7 @@ class QTTrack implements QuickTagFile {
         }
         // Genre change
         if (this.isGenreChanged()) {
+            baseline.genres = this.diskGenres;
             // Subgenre custom tag
             if (this.settings.subgenreTag) {
                 let subgenres = this.processGenreArray(
@@ -595,7 +608,8 @@ class QTTrack implements QuickTagFile {
         }
 
         return {
-            changes, 
+            changes,
+            baseline: Object.keys(baseline).length ? baseline : undefined,
             path: this.path,
             separators: this.settings.separators,
             id3v24: this.settings.id3v24,
