@@ -13,7 +13,7 @@ impl OGGSource {
 }
 impl AudioSource for OGGSource {
     fn duration(&self) -> u128 { self.duration }
-    fn get_source(&self) -> Result<Box<dyn Source<Item = i16> + Send>, Error> {
+    fn get_source(&self) -> Result<Box<dyn Source + Send>, Error> {
         if self.codec == FileType::Speex {
             return Err(anyhow!("This build supports tag editing only for Speex audio"));
         }

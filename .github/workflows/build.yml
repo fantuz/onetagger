@@ -303,6 +303,12 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist
           Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile MicrosoftEdgeWebview2Setup.exe
+          $signature = Get-AuthenticodeSignature -FilePath 'MicrosoftEdgeWebview2Setup.exe'
+          if ($signature.Status -ne 'Valid' -or -not $signature.SignerCertificate -or
+              $signature.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -ne 'Microsoft Corporation') {
+            throw "Expected a valid Microsoft Corporation signature on the WebView2 bootstrapper; status: $($signature.Status)."
+          }
+          Write-Output "Verified Microsoft WebView2 bootstrapper SHA-256: $((Get-FileHash MicrosoftEdgeWebview2Setup.exe).Hash)"
           $version = (Get-Content -Raw VERSION).Trim()
           & 'C:\Program Files (x86)\NSIS\makensis.exe' "/DPRODUCT_VERSION=$version.0" 'assets\installer.nsi'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

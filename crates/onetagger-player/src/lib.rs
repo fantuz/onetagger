@@ -7,12 +7,11 @@ use std::path::Path;
 use std::sync::mpsc::{Sender, Receiver, channel};
 use std::thread;
 use hound::{WavSpec, SampleFormat, WavWriter};
-use rodio::{Sink, Source};
+use rodio::{DeviceSinkBuilder, Player, Source};
 
 mod decoder;
 mod verification;
 pub use decoder::{verify_audio, VerifiedAudio};
-mod aiff_input;
 pub mod mp3;
 pub mod mp4;
 pub mod wav;
@@ -34,10 +33,10 @@ impl AudioPlayer {
     pub fn new() -> AudioPlayer {
         let (tx, rx) = channel();
         thread::spawn(move || {
-            let Ok((_stream, stream_handle)) = rodio::OutputStream::try_default() else {
+            let Ok(stream) = DeviceSinkBuilder::open_default_sink() else {
                 warn!("No audio output is available"); return;
             };
-            let Ok(mut sink) = Sink::try_new(&stream_handle) else { warn!("Cannot open the audio sink"); return; };
+            let mut sink = Player::connect_new(stream.mixer());
             let mut volume = 0.5;
             let mut position_base = 0;
             let mut source: Option<Box<dyn AudioSource + Send>> = None;
@@ -52,7 +51,7 @@ impl AudioPlayer {
                         let result = (|| -> Result<(), Error> {
                             let decoder = next.get_source()?;
                             sink.stop();
-                            sink = Sink::try_new(&stream_handle)?;
+                            sink = Player::connect_new(stream.mixer());
                             sink.set_volume(volume); sink.pause(); sink.append(decoder);
                             source = Some(next); position_base = 0;
                             Ok(())
@@ -69,7 +68,7 @@ impl AudioPlayer {
                                 let mut decoder = source.get_source()?;
                                 decoder.try_seek(std::time::Duration::from_millis(position)).map_err(|error| anyhow!(error.to_string()))?;
                                 let paused = sink.is_paused();
-                                sink = Sink::try_new(&stream_handle)?;
+                                sink = Player::connect_new(stream.mixer());
                                 sink.set_volume(volume);
                                 if paused { sink.pause(); }
                                 sink.append(decoder);
@@ -125,7 +124,7 @@ enum PlayerAction {
 }
 
 /// Wrapper for getting audio sources
-pub(crate) fn file_source(path: &Path, duration: u128) -> Result<Box<dyn Source<Item = i16> + Send>, Error> {
+pub(crate) fn file_source(path: &Path, duration: u128) -> Result<Box<dyn Source + Send>, Error> {
     Ok(Box::new(decoder::FileDecoder::open(path, duration)?))
 }
 
@@ -166,19 +165,19 @@ pub trait AudioSource {
     /// Duration in ms
     fn duration(&self) -> u128;
     /// Rodio Source
-    fn get_source(&self) -> Result<Box<dyn Source<Item = i16> + Send>, Error>;
+    fn get_source(&self) -> Result<Box<dyn Source + Send>, Error>;
 
     /// Constant-memory RMS summary. Cancellation is checked at bounded sample intervals.
     fn waveform(&self, bars: usize, cancelled: &dyn Fn() -> bool) -> Result<Vec<f32>, Error> {
         if bars == 0 || bars > 4096 { return Err(anyhow!("Invalid waveform size")); }
         let source = self.get_source()?;
-        let samples_per_bar = ((source.sample_rate() as f64 * source.channels() as f64
+        let samples_per_bar = ((f64::from(source.sample_rate().get()) * f64::from(source.channels().get())
             * self.duration() as f64 / 1000.0 / bars as f64).ceil() as usize).max(1);
         let mut output = Vec::with_capacity(bars);
         let (mut squares, mut count) = (0.0f64, 0usize);
         for (index, sample) in source.enumerate() {
             if index % 4096 == 0 && cancelled() { return Err(anyhow!("Waveform cancelled")); }
-            let value = sample as f64 / 32768.0;
+            let value = f64::from(sample);
             squares += value * value; count += 1;
             if count >= samples_per_bar {
                 output.push((squares / count as f64).sqrt() as f32);
@@ -206,7 +205,7 @@ pub trait AudioSource {
 
     fn write_wav(&self, output: &mut dyn WriteSeek) -> Result<(), Error> {
         let source = self.get_source()?;
-        let spec = WavSpec { channels: source.channels(), sample_rate: source.sample_rate(),
+        let spec = WavSpec { channels: source.channels().get(), sample_rate: source.sample_rate().get(),
             bits_per_sample: 16, sample_format: SampleFormat::Int };
         let estimated = self.duration().saturating_mul(spec.sample_rate as u128)
             .saturating_mul(spec.channels as u128).saturating_mul(2) / 1000;
@@ -214,7 +213,7 @@ pub trait AudioSource {
         let mut writer = WavWriter::new(output, spec)?;
         for (index, sample) in source.enumerate() {
             if index >= 512 * 1024 * 1024 { return Err(anyhow!("Audio preview exceeds the 1 GiB conversion limit")); }
-            writer.write_sample(sample)?;
+            writer.write_sample(sample_to_pcm16(sample))?;
         }
         writer.finalize()?;
         Ok(())
@@ -226,6 +225,12 @@ pub trait AudioSource {
         self.write_wav(&mut buffer)?;
         Ok(buffer.into_inner())
     }
+}
+
+/// Convert normalized playback samples back to the signed 16-bit PCM used by
+/// WAV previews and the Shazam fingerprint generator.
+pub fn sample_to_pcm16(sample: f32) -> i16 {
+    (sample * 32768.0).round() as i16
 }
 
 pub trait WriteSeek: std::io::Write + std::io::Seek {}
@@ -244,9 +249,9 @@ mod tests {
             assert!((1900..=2300).contains(&source.duration()), "{name}: unexpected duration {}", source.duration());
             let mut decoder = source.get_source().unwrap_or_else(|error| panic!("{name}: {error:?}"));
             assert_eq!(decoder.total_duration().unwrap().as_millis(), source.duration(), "{name}");
-            assert_eq!(decoder.channels(), 2, "{name}");
-            assert_eq!(decoder.sample_rate(), 44100, "{name}");
-            assert!(decoder.by_ref().take(1000).any(|sample| sample != 0), "{name}: silent decoder");
+            assert_eq!(decoder.channels().get(), 2, "{name}");
+            assert_eq!(decoder.sample_rate().get(), 44100, "{name}");
+            assert!(decoder.by_ref().take(1000).any(|sample| sample != 0.0), "{name}: silent decoder");
             decoder.try_seek(Duration::from_millis(1800)).unwrap_or_else(|error| panic!("{name}: {error:?}"));
             let remaining = decoder.count();
             assert!(remaining > 1000 && remaining < 44100, "{name}: seek left {remaining} samples");
@@ -270,14 +275,47 @@ mod tests {
     }
 
     #[test]
+    fn lossless_seek_hits_the_exact_frame_and_recovers_after_eof() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("test-fixtures");
+        for name in ["tone.wav", "tone.aiff", "tone.flac"] {
+            let source = AudioSources::from_path(fixtures.join(name)).unwrap();
+            let samples: Vec<_> = source.get_source().unwrap().collect();
+            let mut decoder = source.get_source().unwrap();
+            // Whole 10 ms intervals are integral frame positions at 44.1 kHz.
+            for ms in [1_990, 10, 1_000, 0] {
+                let first = ms * 44_100 / 1_000 * 2;
+                decoder.try_seek(Duration::from_millis(ms as u64)).unwrap();
+                assert_eq!(decoder.by_ref().take(16).collect::<Vec<_>>(), samples[first..first + 16],
+                    "{name}: incorrect stereo frames after seeking to {ms} ms");
+            }
+            decoder.try_seek(Duration::from_secs(4)).unwrap();
+            assert_eq!(decoder.next(), None, "{name}: out-of-range seek must exhaust playback");
+            decoder.try_seek(Duration::ZERO).unwrap();
+            assert_eq!(decoder.by_ref().take(16).collect::<Vec<_>>(), samples[..16], "{name}");
+        }
+    }
+
+    #[test]
+    fn wav_preview_preserves_pcm16_and_channel_order() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("test-fixtures");
+        let expected = hound::WavReader::open(fixtures.join("tone.wav")).unwrap();
+        let source = AudioSources::from_path(fixtures.join("tone.wav")).unwrap();
+        let preview = hound::WavReader::new(Cursor::new(source.generate_wav().unwrap())).unwrap();
+        assert_eq!(preview.spec(), expected.spec());
+        let expected: Vec<_> = expected.into_samples::<i16>().map(Result::unwrap).collect();
+        let actual: Vec<_> = preview.into_samples::<i16>().map(Result::unwrap).collect();
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
     fn opus_playback_trims_to_the_real_length_and_seeks_back_to_the_start() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("test-fixtures/tone.opus");
         let source = AudioSources::from_path(&path).unwrap();
         let mut decoder = source.get_source().unwrap();
-        assert_eq!((decoder.sample_rate(), decoder.channels()), (48_000, 2));
+        assert_eq!((decoder.sample_rate().get(), decoder.channels().get()), (48_000, 2));
         let samples: Vec<_> = decoder.by_ref().collect();
         assert_eq!(samples.len(), 48_000 * 2 * 2);
-        assert!(samples.iter().any(|sample| *sample != 0));
+        assert!(samples.iter().any(|sample| *sample != 0.0));
         decoder.try_seek(Duration::from_millis(1800)).unwrap();
         assert_eq!(decoder.by_ref().count(), 48_000 * 2 / 5);
         decoder.try_seek(Duration::ZERO).unwrap();
@@ -295,12 +333,21 @@ mod tests {
         assert!(source.get_source().err().unwrap().to_string().contains("Speex"));
     }
 
+    #[test]
+    fn pcm16_conversion_preserves_all_input_codes_and_clips_out_of_range() {
+        for code in i16::MIN..=i16::MAX {
+            assert_eq!(sample_to_pcm16(f32::from(code) / 32768.0), code);
+        }
+        assert_eq!(sample_to_pcm16(-1.5), i16::MIN);
+        assert_eq!(sample_to_pcm16(1.5), i16::MAX);
+    }
+
     struct Alternating;
     impl AudioSource for Alternating {
         fn duration(&self) -> u128 { 1000 }
-        fn get_source(&self) -> Result<Box<dyn Source<Item = i16> + Send>, Error> {
-            Ok(Box::new(rodio::buffer::SamplesBuffer::new(1, 8000,
-                (0..8000).map(|index| if index % 2 == 0 { 8192i16 } else { -8192i16 }).collect::<Vec<_>>())))
+        fn get_source(&self) -> Result<Box<dyn Source + Send>, Error> {
+            Ok(Box::new(rodio::buffer::SamplesBuffer::new(1u16.try_into().unwrap(), 8000u32.try_into().unwrap(),
+                (0..8000).map(|index| if index % 2 == 0 { 0.25 } else { -0.25 }).collect::<Vec<_>>())))
         }
     }
 

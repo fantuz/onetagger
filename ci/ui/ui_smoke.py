@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from copy import deepcopy
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import base64
 import json
 import os
 from pathlib import Path
@@ -81,6 +82,7 @@ class Backend:
         self.quick_tracks = []
         self.quick_folders = {}
         self.hold_library = False
+        self.reject_unbased_playlist = False
         self.library_socket = None
         self.library_request = None
 
@@ -158,7 +160,11 @@ class Backend:
                 response = {"action": action, "path": path, "files": files}
             elif action == "quickTagLoad":
                 self.library_socket, self.library_request = ws, data
-                if not self.hold_library:
+                playlist = data.get("playlist")
+                if self.reject_unbased_playlist and playlist and not playlist.get("basePath"):
+                    response = {"action": "quickTagLoadDone", "requestId": data["requestId"],
+                                "status": "error", "message": "Playlist contains relative audio paths."}
+                elif not self.hold_library:
                     self.library_batch(self.quick_tracks)
                     self.library_done()
             elif action == "playerLoad":
@@ -322,6 +328,50 @@ class BrowserTests(unittest.TestCase):
             expect(drawer.locator(".path-display")).to_have_text("/music/Folder 4999")
             expect(folders.locator(".te-file")).to_have_count(0)
 
+    def test_quicktag_playlist_requires_an_explicit_base_and_keeps_the_previous_library_on_error(self):
+        with self.session() as (page, backend):
+            backend.quick_tracks = [quick_file()]
+            backend.reject_unbased_playlist = True
+            page.get_by_test_id("nav-quicktag").click()
+            rows = page.get_by_test_id("quicktag-row")
+            expect(rows.get_by_text("Track 00000", exact=True)).to_be_visible()
+            zone = page.get_by_test_id("playlist-drop-zone")
+            entries = "#EXTM3U\r\nMix%20One – 日本.wav\r\n"
+            drop = """(element, entries) => {
+                const transfer = new DataTransfer();
+                transfer.items.add(new File([entries], 'relocated.m3u8', {type: 'application/octet-stream'}));
+                element.dispatchEvent(new DragEvent('drop', {bubbles: true, cancelable: true, dataTransfer: transfer}));
+            }"""
+            zone.evaluate(drop, entries)
+            error = page.get_by_role("dialog").filter(has_text="relative audio paths")
+            expect(error).to_be_visible()
+            error.get_by_role("button", name="OK", exact=True).click()
+            expect(rows.get_by_text("Track 00000", exact=True)).to_be_visible()
+
+            backend.quick_tracks = [quick_file(1)]
+            zone.get_by_test_id("playlist-base-folder").click()
+            base = page.get_by_role("dialog").filter(has_text="Select folder")
+            base.get_by_test_id("playlist-base-path").fill("/music/Relocated")
+            base.get_by_role("button", name="OK", exact=True).click()
+            expect(rows.get_by_text("Track 00001", exact=True)).to_be_visible()
+            expect(rows).to_have_count(1)
+            uploads = [cmd["playlist"] for cmd in backend.commands
+                       if cmd["action"] == "quickTagLoad" and cmd.get("playlist")]
+            self.assertEqual(len(uploads), 2)
+            self.assertNotIn("basePath", uploads[0])
+            self.assertEqual(uploads[1]["basePath"], "/music/Relocated")
+            self.assertEqual(base64.b64decode(uploads[1]["data"].split(";base64,")[1]), entries.encode())
+
+            rows.get_by_text("Track 00001", exact=True).click()
+            page.locator(".moods .q-chip").filter(has_text="Happy").click()
+            zone.evaluate(drop, entries)
+            unsaved = page.get_by_role("dialog").filter(has_text="Unsaved changes")
+            expect(unsaved).to_be_visible()
+            unsaved.get_by_role("button", name="OK", exact=True).click()
+            expect(rows.get_by_text("Track 00001", exact=True)).to_be_visible()
+            self.assertEqual(sum(cmd["action"] == "quickTagLoad" and bool(cmd.get("playlist"))
+                                 for cmd in backend.commands), 2)
+
     def test_progressive_quicktag_keeps_rows_and_singleton_timers_bounded(self):
         script = """window.createdIntervals=0; const original=window.setInterval;
             window.setInterval=function(...args){ window.createdIntervals++; return original.apply(this,args); };"""
@@ -390,6 +440,34 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(len(saves), 2)
             self.assertEqual(first['changes'], saves[1]['changes'])
             self.assertNotEqual(first['requestId'], saves[1]['requestId'])
+
+    def test_quicktag_genre_conflict_retains_the_original_baseline_and_pending_edit(self):
+        with self.session() as (page, backend):
+            backend.quick_tracks = [quick_file()]
+            backend.hold_saves = True
+            page.get_by_test_id("nav-quicktag").click()
+            page.get_by_test_id("quicktag-row").get_by_text("Track 00000", exact=True).click()
+            page.locator(".genre-bar").get_by_text("Electro", exact=True).hover()
+            page.locator(".q-menu .q-item").filter(has_text="Dubstep").click()
+            page.keyboard.press("Control+s")
+            expect(page.get_by_role("status")).to_have_text("Saving changes…")
+            ws, request = backend.pending_saves.pop(0)
+            self.assertEqual(request["changes"]["baseline"], {"genres": ["House"]})
+            genre = next(change["value"] for change in request["changes"]["changes"] if change["type"] == "genre")
+            self.assertNotEqual(genre, ["House"])
+            ws.send(json.dumps({
+                "action": "quickTagSaved", "requestId": request["requestId"], "path": request["changes"]["path"],
+                "status": "error", "message": "Genre: was House, now Techno, your edit is pending.",
+                "conflicts": [{"field": "genre", "baseline": ["House"], "current": ["Techno"], "desired": genre}],
+            }))
+            dialog = page.get_by_role("dialog").filter(has_text="now Techno")
+            expect(dialog).to_be_visible()
+            dialog.get_by_role("button", name="OK", exact=True).click()
+            page.keyboard.press("Control+s")
+            expect(page.get_by_role("status")).to_have_text("Saving changes…")
+            self.assertEqual(backend.pending_saves[0][1]["changes"], request["changes"])
+            backend.acknowledge_next_save()
+            expect(page.get_by_text("Track saved!", exact=True)).to_be_visible()
 
     def test_quicktag_popup_cannot_change_genres_during_a_pending_save(self):
         with self.session() as (page, backend):

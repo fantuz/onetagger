@@ -13,5 +13,5 @@ impl WAVSource {
 }
 impl AudioSource for WAVSource {
     fn duration(&self) -> u128 { self.duration }
-    fn get_source(&self) -> Result<Box<dyn Source<Item = i16> + Send>, Error> { crate::file_source(&self.path, self.duration) }
+    fn get_source(&self) -> Result<Box<dyn Source + Send>, Error> { crate::file_source(&self.path, self.duration) }
 }
