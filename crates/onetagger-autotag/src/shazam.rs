@@ -6,7 +6,7 @@ use std::time::Duration;
 use onetagger_player::rodio::source::UniformSourceIterator;
 use serde::{Serialize, Deserialize};
 use songrec::{DecodedSignature, SignatureGenerator};
-use onetagger_player::AudioSources;
+use onetagger_player::{AudioSources, sample_to_pcm16};
 use onetagger_platforms::RequestCache;
 
 static RECOGNITIONS: LazyLock<RequestCache<Vec<u8>, ShazamTrack>> = LazyLock::new(RequestCache::default);
@@ -47,8 +47,8 @@ impl Shazam {
             audio = source.get_source()?;
             skip = usize::try_from(start.saturating_mul(16))?;
         }
-        let buffer: Vec<i16> = UniformSourceIterator::new(audio, 1, 16000)
-            .skip(skip).take(16000 * 12).collect();
+        let buffer: Vec<i16> = UniformSourceIterator::new(audio, 1u16.try_into().unwrap(), 16000u32.try_into().unwrap())
+            .skip(skip).take(16000 * 12).map(sample_to_pcm16).collect();
         anyhow::ensure!(!buffer.is_empty(), "No audio samples for fingerprinting");
         // The signature generator has large stack-allocated FFT buffers.
         let signature = Builder::new()
