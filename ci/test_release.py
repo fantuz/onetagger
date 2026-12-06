@@ -136,6 +136,19 @@ class VersionTests(unittest.TestCase):
     def test_repository_versions_are_synchronized(self):
         tools.checked_version()
 
+    def test_release_body_links_each_qualified_package_and_manifest_once(self):
+        import re
+
+        plan = {"marker": "<!-- example -->", "notes": "Release notes", "tag": f"v{VERSION}",
+                "source": SOURCE, "run_id": RUN}
+        body = release.release_body(plan, REPO)
+        prefix = f"https://github.com/{REPO}/releases/download/v{VERSION}/"
+        filenames = re.findall(r"\(" + re.escape(prefix) + r"([^()]+)\)", body)
+        expected = {name for names in tools.PACKAGES.values() for name in names}
+        expected.update(f"SHA256SUMS-{platform}.txt" for platform in tools.PACKAGES)
+        expected.update(f"release-manifest-{platform}.json" for platform in tools.MACOS_ARCHES)
+        self.assertCountEqual(filenames, expected)
+
     def test_release_body_links_versioned_macos_instructions_and_signing_manifests(self):
         plan = {"marker": "<!-- example -->", "notes": "Release notes", "tag": f"v{VERSION}",
                 "source": SOURCE, "run_id": RUN}
