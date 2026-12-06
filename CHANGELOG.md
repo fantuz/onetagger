@@ -1,5 +1,22 @@
 ## Unreleased (fantuz fork)
 
+## 2.6.7 — 2026-12-06
+
+### Playback and Windows installation
+
+- Native playback can retry the default audio output when you deliberately load another track after the first output failure. No idle retries run; a bad track does not reset healthy output. [Audio recovery](https://github.com/fantuz/onetagger/issues/118)
+- WAV and MP4/M4A playback can read timing from the selected audio decoder when the tag reader cannot supply it. Playback no longer rejects a track solely because its display tags cannot be loaded. Regression fixtures cover 24-bit and 32-bit float WAV, AAC/ALAC, and MP4 with video before the audio track. This changes neither tag-write support nor browser codec capabilities. [Playback formats](https://github.com/fantuz/onetagger/issues/119)
+- Windows package CI checks that the Start Menu shortcut targets the installed executable, opens its native window, and is removed during uninstall. This covers a disposable Windows Server 2022 runner, not the Windows 11 and G DATA compatibility report. Setup and the standalone binaries remain unsigned. [Windows qualification](https://github.com/fantuz/onetagger/issues/117)
+
+### Installation and verification
+
+- On Windows x64, choose Setup for Start Menu integration, the desktop EXE for portable use, or the CLI EXE for automation.
+- Choose the ZIP for your Mac’s processor, or the Linux x64 archive. The versioned download table and checksum manifests are generated from the same asset list checked by the publication workflow.
+
+The macOS apps are signed ad hoc, not notarized. See [installation and first-launch guidance](https://github.com/fantuz/onetagger/blob/v2.6.7/README.md#installing). Homebrew moves to the new tag separately after the tap’s source pin passes.
+
+[Changes since v2.6.6](https://github.com/fantuz/onetagger/compare/v2.6.6...v2.6.7)
+
 ## 2.6.6 — 2026-12-05
 
 - Windows Setup no longer force-closes OneTagger. If Windows will not let Setup replace the executable, Setup stops and asks you to close the app and retry. Windows packaging checks that the bundled WebView2 bootstrapper has a valid Microsoft signature.

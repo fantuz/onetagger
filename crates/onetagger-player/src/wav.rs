@@ -1,13 +1,12 @@
 use std::path::{Path, PathBuf};
 use anyhow::Error;
-use lofty::file::AudioFile;
 use rodio::Source;
 use crate::AudioSource;
 
 pub struct WAVSource { path: PathBuf, duration: u128 }
 impl WAVSource {
     pub fn new(path: impl AsRef<Path>) -> Result<Self, Error> {
-        let duration = lofty::read_from_path(&path)?.properties().duration().as_millis();
+        let duration = crate::playback_duration(path.as_ref())?;
         Ok(Self { path: path.as_ref().into(), duration })
     }
 }

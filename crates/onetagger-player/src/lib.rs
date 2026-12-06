@@ -31,44 +31,67 @@ pub struct PlayerState { pub position: u64, pub playing: bool, pub ended: bool }
 
 impl AudioPlayer {
     pub fn new() -> AudioPlayer {
+        Self::with_output(|| {
+            let stream = DeviceSinkBuilder::open_default_sink()
+                .map_err(|error| anyhow!("No audio output is available: {error}"))?;
+            let mixer = stream.mixer().clone();
+            Ok((stream, mixer))
+        })
+    }
+
+    fn with_output<S>(mut open_output: impl FnMut() -> Result<(S, rodio::mixer::Mixer), Error> + Send + 'static) -> Self {
         let (tx, rx) = channel();
         thread::spawn(move || {
-            let Ok(stream) = DeviceSinkBuilder::open_default_sink() else {
-                warn!("No audio output is available"); return;
-            };
-            let mut sink = Player::connect_new(stream.mixer());
+            let mut output: Option<(S, rodio::mixer::Mixer)> = None;
+            let mut sink: Option<Player> = None;
             let mut volume = 0.5;
             let mut position_base = 0;
             let mut source: Option<Box<dyn AudioSource + Send>> = None;
-            sink.pause();
             for action in rx {
                 match action {
-                    PlayerAction::Volume(value) => { volume = value.clamp(0.0, 1.0); sink.set_volume(volume); },
-                    PlayerAction::Stop => { sink.stop(); source = None; },
-                    PlayerAction::Play => sink.play(),
-                    PlayerAction::Pause => sink.pause(),
+                    PlayerAction::Volume(value) => {
+                        volume = value.clamp(0.0, 1.0);
+                        if let Some(sink) = &sink { sink.set_volume(volume); }
+                    }
+                    PlayerAction::Stop => {
+                        if let Some(sink) = &sink { sink.stop(); }
+                        source = None;
+                        position_base = 0;
+                    }
+                    PlayerAction::Play => { if let Some(sink) = &sink { sink.play(); } }
+                    PlayerAction::Pause => { if let Some(sink) = &sink { sink.pause(); } }
                     PlayerAction::Load(next, reply) => {
                         let result = (|| -> Result<(), Error> {
+                            // Decode errors must not open an output or discard an existing track.
                             let decoder = next.get_source()?;
-                            sink.stop();
-                            sink = Player::connect_new(stream.mixer());
-                            sink.set_volume(volume); sink.pause(); sink.append(decoder);
-                            source = Some(next); position_base = 0;
+                            if output.is_none() {
+                                output = Some(open_output().inspect_err(|error| warn!("{error}"))?);
+                            }
+                            let mixer = &output.as_ref().expect("output initialized above").1;
+                            if let Some(old) = &sink { old.stop(); }
+                            let next_sink = Player::connect_new(mixer);
+                            next_sink.set_volume(volume);
+                            next_sink.pause();
+                            next_sink.append(decoder);
+                            sink = Some(next_sink);
+                            source = Some(next);
+                            position_base = 0;
                             Ok(())
                         })();
                         reply.send(result.map_err(|error| error.to_string())).ok();
-                    },
+                    }
                     PlayerAction::Seek(position, reply) => {
                         let result = (|| -> Result<PlayerState, Error> {
-                            let source = source.as_ref().ok_or(anyhow!("No track is loaded"))?;
+                            let source = source.as_ref().ok_or_else(|| anyhow!("No track is loaded"))?;
+                            let sink = sink.as_mut().ok_or_else(|| anyhow!("Audio output is unavailable"))?;
                             let position = position.min(source.duration() as u64);
                             if sink.empty() {
-                                // An exhausted sink no longer owns a decoder. Reopen and
-                                // seek that decoder directly, without decoding the prefix.
+                                // Reopen and seek the decoder without decoding the prefix.
                                 let mut decoder = source.get_source()?;
                                 decoder.try_seek(std::time::Duration::from_millis(position)).map_err(|error| anyhow!(error.to_string()))?;
                                 let paused = sink.is_paused();
-                                sink = Player::connect_new(stream.mixer());
+                                let mixer = &output.as_ref().ok_or_else(|| anyhow!("Audio output is unavailable"))?.1;
+                                *sink = Player::connect_new(mixer);
                                 sink.set_volume(volume);
                                 if paused { sink.pause(); }
                                 sink.append(decoder);
@@ -80,15 +103,22 @@ impl AudioPlayer {
                             Ok(PlayerState { position, playing: !sink.is_paused() && !sink.empty(), ended: sink.empty() })
                         })();
                         reply.send(result.map_err(|error| error.to_string())).ok();
-                    },
+                    }
                     PlayerAction::State(reply) => {
-                        let ended = source.is_some() && sink.empty();
-                        reply.send(PlayerState {
-                            position: if ended { source.as_ref().unwrap().duration() as u64 }
-                                else { position_base + sink.get_pos().as_millis() as u64 },
-                            playing: !sink.is_paused() && !sink.empty(), ended,
-                        }).ok();
-                    },
+                        let state = match (&source, &sink) {
+                            (Some(source), Some(sink)) => {
+                                let ended = sink.empty();
+                                PlayerState {
+                                    position: if ended { source.duration() as u64 }
+                                        else { position_base + sink.get_pos().as_millis() as u64 },
+                                    playing: !sink.is_paused() && !ended,
+                                    ended,
+                                }
+                            }
+                            _ => PlayerState::default(),
+                        };
+                        reply.send(state).ok();
+                    }
                 }
             }
         });
@@ -121,6 +151,25 @@ enum PlayerAction {
     Load(Box<dyn AudioSource + Send + 'static>, Sender<Result<(), String>>),
     Seek(u64, Sender<Result<PlayerState, String>>),
     State(Sender<PlayerState>),
+}
+
+/// Keep the established timing on known files, but do not make the tag parser
+/// a requirement for read-only playback of WAV and ISO BMFF audio.
+pub(crate) fn playback_duration(path: &Path) -> Result<u128, Error> {
+    use lofty::file::AudioFile;
+    let metadata = lofty::read_from_path(path).map(|file| file.properties().duration().as_millis())
+        .map_err(Error::from);
+    resolve_playback_duration(path, metadata)
+}
+
+fn resolve_playback_duration(path: &Path, metadata: Result<u128, Error>) -> Result<u128, Error> {
+    match metadata {
+        Ok(duration) if duration > 0 => Ok(duration),
+        _ => decoder::FileDecoder::probe_duration(path).map_err(|error| match metadata {
+            Err(metadata_error) => anyhow!("Could not open audio: {error}; metadata reader: {metadata_error}"),
+            Ok(_) => anyhow!("Could not open audio: {error}"),
+        }),
+    }
 }
 
 /// Wrapper for getting audio sources
@@ -240,6 +289,98 @@ impl<T: std::io::Write + std::io::Seek> WriteSeek for T {}
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn playback_preview_accepts_integer_24_bit_and_float_32_bit_wav() {
+        let scratch = tempfile::tempdir().unwrap();
+        for (filename, bits, format) in [
+            ("24-bit.wav", 24, hound::SampleFormat::Int),
+            ("float.wav", 32, hound::SampleFormat::Float),
+        ] {
+            let path = scratch.path().join(filename);
+            let spec = WavSpec { channels: 2, sample_rate: 48_000, bits_per_sample: bits, sample_format: format };
+            let mut writer = WavWriter::create(&path, spec).unwrap();
+            for _ in 0..48_000 {
+                if bits == 24 {
+                    writer.write_sample(2_097_152_i32).unwrap();
+                    writer.write_sample(-2_097_152_i32).unwrap();
+                } else {
+                    writer.write_sample(0.25_f32).unwrap();
+                    writer.write_sample(-0.25_f32).unwrap();
+                }
+            }
+            writer.finalize().unwrap();
+            assert_eq!(decoder::FileDecoder::probe_duration(&path).unwrap(), 1000);
+            let source = AudioSources::from_path(&path).unwrap();
+            let preview = hound::WavReader::new(Cursor::new(source.generate_wav().unwrap())).unwrap();
+            assert_eq!(preview.duration(), 48_000);
+            assert_eq!(preview.into_samples::<i16>().take(2).map(Result::unwrap).collect::<Vec<_>>(),
+                [8192, -8192]);
+            let mut native = source.get_source().unwrap();
+            native.try_seek(Duration::from_millis(900)).unwrap();
+            assert_eq!(native.by_ref().count(), 9600);
+        }
+    }
+
+    #[test]
+    fn mp4_selects_the_audio_track_even_when_video_comes_first_and_runs_longer() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("test-fixtures/tone-with-video.mp4");
+        let duration = decoder::FileDecoder::probe_duration(&path).unwrap();
+        assert!((1170..=1250).contains(&duration), "audio duration: {duration}");
+        assert_eq!(resolve_playback_duration(&path, Err(anyhow!("metadata unavailable"))).unwrap(), duration);
+        assert_eq!(resolve_playback_duration(&path, Ok(0)).unwrap(), duration);
+        let source = AudioSources::from_path(&path).unwrap();
+        let mut native = source.get_source().unwrap();
+        assert_eq!(native.sample_rate().get(), 44_100);
+        assert!(native.by_ref().take(4096).any(|sample| sample != 0.0));
+        native.try_seek(Duration::from_millis(900)).unwrap();
+        assert!(native.next().is_some());
+        let preview = hound::WavReader::new(Cursor::new(source.generate_wav().unwrap())).unwrap();
+        assert!((50_000..=56_000).contains(&preview.duration()));
+    }
+
+    #[test]
+    fn native_player_retries_only_explicit_loads_and_keeps_healthy_output() {
+        use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let observed = attempts.clone();
+        let player = AudioPlayer::with_output(move || {
+            if observed.fetch_add(1, Ordering::SeqCst) < 2 {
+                return Err(anyhow!("test output is unavailable"));
+            }
+            let (mixer, source) = rodio::mixer::mixer(
+                2.try_into().unwrap(), 44_100.try_into().unwrap());
+            Ok((source, mixer))
+        });
+        let track = || AudioSources::from_path(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("test-fixtures/tone.wav")
+        ).unwrap();
+        let bad_track = || AudioSources::from_path(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("test-fixtures/tone.spx")
+        ).unwrap();
+        assert!(player.load_file(bad_track()).unwrap_err().to_string().contains("Speex"));
+        assert_eq!(attempts.load(Ordering::SeqCst), 0);
+        for n in 1..=2 {
+            assert!(player.load_file(track()).unwrap_err().to_string().contains("test output"));
+            player.play();
+            let state = player.state().unwrap();
+            assert!(!state.playing && !state.ended && state.position == 0);
+            assert!(player.seek(0).is_err());
+            assert_eq!(attempts.load(Ordering::SeqCst), n);
+        }
+        player.volume(0.25);
+        player.load_file(track()).unwrap();
+        player.play();
+        assert!(player.state().unwrap().playing);
+        assert!(player.load_file(bad_track()).unwrap_err().to_string().contains("Speex"));
+        assert!(player.state().unwrap().playing);
+        player.load_file(track()).unwrap();
+        assert!(!player.state().unwrap().playing);
+        assert_eq!(attempts.load(Ordering::SeqCst), 3);
+        player.stop();
+        let state = player.state().unwrap();
+        assert!(!state.playing && !state.ended && state.position == 0);
+    }
 
     #[test]
     fn each_shipped_decoder_streams_and_seeks_to_the_end_of_a_real_fixture() {

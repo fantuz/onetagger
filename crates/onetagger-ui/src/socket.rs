@@ -525,9 +525,18 @@ async fn handle_message(text: &str, websocket: &mut WebSocket, context: &mut Soc
             let result = blocking(move || {
                 let source = AudioSources::from_path(&path)?;
                 let duration = source.duration() as u64;
-                let tag = Tag::load_file(&path, false)?;
-                let title = tag.tag().get_field(Field::Title).and_then(|values| values.first().cloned());
-                let artists = tag.tag().get_field(Field::Artist).unwrap_or_default();
+                // Metadata is display-only here. A failed tag read must not hide audio
+                // that the selected decoder can play; tag-writing paths remain strict.
+                let (title, artists) = match Tag::load_file(&path, false) {
+                    Ok(tag) => (
+                        tag.tag().get_field(Field::Title).and_then(|values| values.first().cloned()),
+                        tag.tag().get_field(Field::Artist).unwrap_or_default(),
+                    ),
+                    Err(error) => {
+                        debug!("Playback metadata unavailable: {error}");
+                        (None, Vec::new())
+                    }
+                };
                 if let Some(player) = player { player.volume(volume); player.load_file(source)?; }
                 let media_id = client_side.then(|| media.grant(path.clone()));
                 Ok(json!({"action": "playerLoad", "requestId": request_id, "path": path,

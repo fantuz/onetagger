@@ -71,12 +71,27 @@ impl FileDecoder {
         let selected = format.tracks().iter()
             .find_map(|track| {
                 let params = track.codec_params.as_ref()?.audio()?;
-                open_decoder(params, verify, track.start_ts).ok().map(|(decoder, opus)| (track.id, track.time_base, decoder, opus))
+                open_decoder(params, verify, track.start_ts).ok().map(|(decoder, opus)| {
+                    let duration = track.duration.filter(|ticks| !ticks.is_zero()).zip(track.time_base)
+                        .map(|(ticks, base)| base.calc_duration_saturating(ticks).as_secs_f64())
+                        .or_else(|| track.num_frames.zip(params.sample_rate).filter(|(_, rate)| *rate > 0)
+                            .map(|(frames, rate)| frames as f64 / f64::from(rate)));
+                    (track.id, track.time_base, decoder, opus, duration)
+                })
             })
             .ok_or(anyhow!("No supported audio track"))?;
+        let milliseconds = if milliseconds > 0 { milliseconds }
+            else { selected.4.map_or(0, |seconds| (seconds * 1000.0).round() as u128) };
         Ok(Self { format, decoder: selected.2, track: selected.0, time_base: selected.1,
             buffer: Vec::new(), offset: 0, rate: 0, channels: 0,
             duration: Duration::from_millis(milliseconds.min(u64::MAX as u128) as u64), ended: false, opus: selected.3 })
+    }
+
+    /// Recover timing from the selected audio track, without requiring a tag reader.
+    pub(crate) fn probe_duration(path: &Path) -> Result<u128, Error> {
+        let source = Self::probe(path, 0, false)?;
+        anyhow::ensure!(!source.duration.is_zero(), "No playable audio duration was found");
+        Ok(source.duration.as_millis())
     }
 
     /// Decode the next packet for this audio track, reusing the sample buffer.

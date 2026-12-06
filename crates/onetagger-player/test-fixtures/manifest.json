@@ -40,6 +40,13 @@
       "sha256": "0de0dff36a116f85d6b23ccd9ec3856671a792244451727393802dbe9c51f3bb",
       "generator": "ffmpeg version 6.1.1-3ubuntu5",
       "source": "Synthetic 440 Hz sine, 16000 Hz, mono, two seconds"
+    },
+    "tone-with-video.mp4": {
+      "bytes": 9417,
+      "sha256": "96e0afc5d7a09a3cc119448cc2cd8e163914baa3f4525cdbcf481d3f4842affb",
+      "generator": "ffmpeg version 7.1.5-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers",
+      "source": "Synthetic 32×32 solid-colour MPEG-4 video (2 s, first track) and 523 Hz mono AAC-LC (1.2 s, second track), 44100 Hz",
+      "command": "ffmpeg -f lavfi -i 'color=size=32x32:rate=5:d=2' -f lavfi -i 'sine=frequency=523:sample_rate=44100:duration=1.2' -map 0:v -map 1:a -c:v mpeg4 -c:a aac -b:a 48k -map_metadata -1 -movflags +faststart tone-with-video.mp4"
     }
   }
 }
