@@ -8,7 +8,7 @@ edition = "2021"
 [dependencies]
 log = "0.4"
 hound = "3.5"
-lofty = "0.22"
+lofty = "0.25"
 anyhow = "1.0"
 
 rodio = { version = "0.23", default-features = false, features = ["playback"] }
