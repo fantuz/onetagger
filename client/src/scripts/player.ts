@@ -27,7 +27,7 @@ class Player {
     _syncPending = false;
     _mediaId?: string;
     _fallback = false;
-    _starting = false;
+    _startingRequest?: number;
     _playRequest = 0;
 
     _syncTimer?: number;
@@ -138,6 +138,10 @@ class Player {
     async play() {
         if (!this.path) return;
         const $1t = get1t();
+        // A duplicate Play while the browser is buffering must not invalidate
+        // the attempt that owns codec fallback. Pause and track changes still can.
+        if ($1t.settings.value.clientSidePlayer && !$1t.settings.value.externalAudioPlayer
+            && this._startingRequest === this._playRequest) return;
         const request = ++this._playRequest;
         const generation = this._generation;
         if ($1t.settings.value.externalAudioPlayer) {
@@ -147,8 +151,7 @@ class Player {
         if (request !== this._playRequest || generation !== this._generation) return;
         this._wantedPlay = true; this._ended = false;
         if ($1t.settings.value.clientSidePlayer) {
-            if (this._starting) return;
-            this._starting = true;
+            this._startingRequest = request;
             try { await this.audio.play(); }
             catch (error) {
                 if (generation !== this._generation || request !== this._playRequest) return;
@@ -163,7 +166,7 @@ class Player {
                 if (generation !== this._generation || request !== this._playRequest) return;
                 this._wantedPlay = false; this.playing = false;
                 $1t.onError(String(error));
-            } finally { if (generation === this._generation) this._starting = false; }
+            } finally { if (this._startingRequest === request) this._startingRequest = undefined; }
         } else {
             if (this.position >= this.duration) this.seek(0);
             try {
@@ -213,7 +216,7 @@ class Player {
         const generation = ++this._generation; ++this._playRequest;
         this._requests.disconnect(new Error('Track changed'));
         this.audio.pause(); this.audio.removeAttribute('src'); this.audio.load();
-        this.playing = false; this._wantedPlay = false; this._ended = false; this._fallback = false; this._starting = false;
+        this.playing = false; this._wantedPlay = false; this._ended = false; this._fallback = false; this._startingRequest = undefined;
         this.path = path; this._mediaId = undefined; this.position = 0; this.duration = 1;
         this.generateDefaultWaveform();
         if ($1t.settings.value.clientSidePlayer) {
@@ -227,7 +230,8 @@ class Player {
             for (const event of ['playing', 'pause', 'timeupdate', 'seeked']) audio.addEventListener(event, update);
             audio.addEventListener('ended', () => { if (generation === this._generation) this.ended(); });
             audio.addEventListener('error', () => {
-                if (generation === this._generation && this._wantedPlay && !this._fallback && !this._starting) this.play();
+                if (generation === this._generation && this._wantedPlay && !this._fallback
+                    && this._startingRequest !== this._playRequest) this.play();
             });
             // Release a previously selected native player without opening an audio device.
             $1t.send('playerStop').catch(() => {});
