@@ -34,8 +34,9 @@
   <a href="docs/ONETAGGER-RESULTS.md"><img src="https://img.shields.io/badge/Library%20Workbench-bridge-365aa2" alt="Library Workbench selection and results bridge" height="20"></a>
   <a href="#read-only-catalog-lookup"><img src="https://img.shields.io/badge/catalog%20lookup-JSON%20CLI-365aa2" alt="Look up catalog metadata by artist and title using the CLI" height="20"></a>
   <br>
-  <!-- Contributions and support; this fork uses Discussions instead of Issues -->
+  <!-- Contributions and support -->
   <a href="https://github.com/fantuz/onetagger/pulls"><img src="https://img.shields.io/github/issues-pr/fantuz/onetagger?label=pull%20requests" alt="Open pull requests" height="20"></a>
+  <a href="https://github.com/fantuz/onetagger/issues"><img src="https://img.shields.io/github/issues/fantuz/onetagger?label=issues" alt="Open issues" height="20"></a>
   <a href="https://github.com/fantuz/onetagger/discussions"><img src="https://img.shields.io/badge/discussions-community-507269" alt="Community discussions" height="20"></a>
   <a href="SECURITY.md"><img src="https://img.shields.io/badge/security-policy-507269" alt="Security policy and vulnerability reporting" height="20"></a>
 </p>
@@ -90,11 +91,12 @@ Download the [latest release](https://github.com/fantuz/onetagger/releases/lates
 | macOS Intel (x86-64) | [Application ZIP](https://github.com/fantuz/onetagger/releases/latest/download/OneTagger-macos-intel.zip) | [CLI ZIP](https://github.com/fantuz/onetagger/releases/latest/download/OneTagger-macos-intel-cli.zip) | [Checksums](https://github.com/fantuz/onetagger/releases/latest/download/SHA256SUMS-macos-intel.txt) |
 | Linux x64 (x86-64) | [Application tar.gz](https://github.com/fantuz/onetagger/releases/latest/download/OneTagger-linux-x64.tar.gz) | [CLI tar.gz](https://github.com/fantuz/onetagger/releases/latest/download/OneTagger-linux-x64-cli.tar.gz) | [Checksums](https://github.com/fantuz/onetagger/releases/latest/download/SHA256SUMS-linux-x64.txt) |
 
-Extract ZIP/tar.gz packages before use. Each release includes a `SHA256SUMS-*.txt` file for each platform. Windows packages are unsigned. Linux packages are built on Ubuntu 24.04 and require compatible glibc, ALSA and WebKitGTK 4.1 runtimes.
+Extract ZIP/tar.gz packages before use. Each release includes a `SHA256SUMS-*.txt` file for each platform. Verify the downloaded asset against that file before running it. Windows packages are unsigned. Linux packages are built on Ubuntu 24.04 and require compatible glibc and ALSA runtimes. The Linux desktop executable also requires WebKitGTK 4.1; the separate CLI does not embed that webview.
 
 The Windows installer checks for the Microsoft Edge WebView2 Runtime and runs
 the bootstrapper when it is missing. The portable Windows desktop executable
-needs WebView2 installed on the system.
+needs WebView2 installed on the system. The standalone CLI does not use the
+native webview; its `server --browser` command opens your system browser.
 
 Windows may show a [Microsoft Defender SmartScreen reputation warning](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)
 for unsigned downloads. A G DATA detection or quarantine is a separate event.
@@ -137,7 +139,7 @@ grep -F "\"cdhash\": \"$cdhash\"" ~/Downloads/release-manifest-macos-arm64.json
 
 ### Linux desktop
 
-If the Linux native window freezes while browser mode works, launch `./onetagger --server --browser` to use the same local backend in your browser. This avoids the native WebKitGTK display path. Include your distribution, WebKitGTK version, GPU and Wayland/X11 session when reporting a native-window issue; browser success alone does not identify its exact cause.
+If the Linux native window freezes, launch `./onetagger --server --browser` to use the same local backend in your browser. From the separately extracted CLI archive, use `./onetagger-cli server --browser` instead. This avoids the native WebKitGTK display path. Include your distribution, WebKitGTK version, GPU and Wayland/X11 session when reporting a native-window issue; browser success alone does not identify its exact cause.
 
 ### Development downloads
 
@@ -221,13 +223,13 @@ Visit the [upstream website](https://onetagger.github.io/) for tutorials and fea
 - Read-only catalog results identify the service that supplied each recording or release. [MusicBrainz](https://musicbrainz.org/doc/MusicBrainz_API) · [Apple iTunes Search](https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/) · [Deezer](https://developers.deezer.com/api) · [Discogs](https://www.discogs.com/developers/) · [Beatport](https://api.beatport.com/v4/docs/) · [Jamendo](https://developer.jamendo.com/v3.0/tracks) · [Spotify](https://developer.spotify.com/documentation/web-api/reference/search)
 
 ## Support
-Use this fork's [Discussions](https://github.com/fantuz/onetagger/discussions) for non-sensitive bugs, questions and feature requests. Include the build commit, operating system and a minimal reproduction. For suspected vulnerabilities, follow [SECURITY.md](SECURITY.md) and keep details private.
+Report non-sensitive bugs in this fork's [Issues](https://github.com/fantuz/onetagger/issues) and use [Discussions](https://github.com/fantuz/onetagger/discussions) for questions and ideas. Include the build commit, operating system and a minimal reproduction. For suspected vulnerabilities, follow [SECURITY.md](SECURITY.md) and keep details private.
 
 You can support the original upstream developers by donating on [PayPal](https://paypal.me/marekkon5) or [Patreon](https://www.patreon.com/onetagger)
 
 ## Building
 
-On every platform, use the Rust toolchain pinned in `rust-toolchain.toml`, Node.js **24**, and pnpm **10.11.0**. Keep both lockfiles unchanged for a normal build.
+On every platform, use the Rust toolchain pinned in `rust-toolchain.toml`, Node.js **24**, and pnpm **10.11.0**. Install CMake for the bundled libopus build and make it available on your PATH. Keep both lockfiles unchanged for a normal build. See [localization](docs/localization.md) for language coverage and catalog checks.
 
 ### Linux
 
@@ -237,7 +239,7 @@ Install dependencies: [rustup](https://rustup.rs), [node](https://nodejs.org/en/
 
 **Install remaining dependencies**
 ```
-sudo apt install -y lld autogen libasound2-dev pkg-config make libssl-dev gcc g++ curl wget git libwebkit2gtk-4.1-dev
+sudo apt install -y cmake lld autogen libasound2-dev pkg-config make libssl-dev gcc g++ curl wget git libwebkit2gtk-4.1-dev
 ```
 
 **Compile UI**
@@ -288,6 +290,8 @@ open "$(brew --prefix fantuz/onetagger/onetagger)/libexec/OneTagger.app"
 
 Upgrading an existing installation uses `brew upgrade fantuz/onetagger/onetagger`.
 The `onetagger` command also opens the desktop window. Use `onetagger-cli --help` for the command-line interface.
+
+The source formula can lag GitHub Releases while its own checks and pin update are pending. Run `brew info fantuz/onetagger/onetagger` to see the version the tap offers and `onetagger-cli --version` to see the installed CLI version. Use the [published ZIP](https://github.com/fantuz/onetagger/releases/latest) for the latest stable desktop release.
 
 To keep OneTagger in your Finder Applications folder across Homebrew upgrades, run this once:
 
