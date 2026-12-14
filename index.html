@@ -52,6 +52,22 @@ footer{border-top:1px solid var(--line);padding:25px 0 45px;color:var(--sub);fon
  header .brand{min-height:36px}header .brand span{display:inline}
  .project-links{width:100%;justify-content:space-between;gap:6px}
 }
+
+.project-highlights{container-type:inline-size;display:block;margin:0;padding:30px 0 36px;border-top:1px solid currentColor;color:inherit}
+.project-highlights h2{display:flex;align-items:center;gap:11px;margin:0 0 21px;font-size:clamp(23px,2.4vw,32px);font-weight:650;line-height:1.12;letter-spacing:-.045em}
+.project-highlights h2::before{content:"";width:23px;height:6px;background:var(--accent);flex:none}
+.project-highlights ul{list-style:none;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:22px;margin:0;padding:0}
+.project-highlights li{display:block;margin:0;padding:0;min-width:0}
+.project-highlights h3{margin:0 0 6px;font-size:17px;font-weight:650;line-height:1.2;letter-spacing:-.025em;text-wrap:balance}
+.project-highlights p{margin:0;max-width:65ch;font-size:15px;line-height:1.45;letter-spacing:-.01em;color:var(--sub);text-wrap:pretty}
+@container (max-width:1050px){
+  .project-highlights ul{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .project-highlights li:first-child{grid-column:1/-1}
+}
+@container (max-width:600px){
+  .project-highlights ul{grid-template-columns:1fr;gap:17px}
+  .project-highlights h3{margin-bottom:3px}
+}
 </style>
 </head>
 <body>
@@ -74,6 +90,16 @@ footer{border-top:1px solid var(--line);padding:25px 0 45px;color:var(--sub);fon
 <rect fill="#fffbeb" x="328" y="68" width="77" height="2"/><rect fill="#fffbeb" x="328" y="74" width="77" height="4"/><rect fill="#fffbeb" x="328" y="80" width="77" height="1"/><rect fill="#fffbeb" x="328" y="86" width="77" height="3"/><rect fill="#fffbeb" x="328" y="92" width="77" height="2"/><rect fill="#fffbeb" x="328" y="98" width="77" height="2"/><rect fill="#fffbeb" x="328" y="104" width="77" height="5"/><rect fill="#fffbeb" x="328" y="110" width="77" height="2"/><rect fill="#fffbeb" x="328" y="116" width="77" height="4"/><rect fill="#fffbeb" x="328" y="122" width="77" height="1"/><rect fill="#fffbeb" x="328" y="128" width="77" height="3"/><rect fill="#fffbeb" x="328" y="134" width="77" height="2"/><rect fill="#fffbeb" x="328" y="140" width="77" height="2"/><rect fill="#fffbeb" x="328" y="146" width="77" height="5"/><rect fill="#fffbeb" x="328" y="152" width="77" height="2"/><rect fill="#fffbeb" x="328" y="158" width="77" height="4"/><rect fill="#fffbeb" x="328" y="164" width="77" height="1"/><rect fill="#fffbeb" x="328" y="170" width="77" height="3"/><rect fill="#fffbeb" x="328" y="176" width="77" height="2"/><rect fill="#fffbeb" x="328" y="182" width="77" height="2"/><rect fill="#fffbeb" x="328" y="188" width="77" height="5"/><rect fill="#fffbeb" x="328" y="194" width="77" height="2"/>
 </g>
 <filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".72" numOctaves="3" stitchTiles="stitch"/></filter><rect width="480" height="270" opacity=".17" filter="url(#grain)" style="mix-blend-mode:multiply"/></svg>
+</section>
+<section class="project-highlights" aria-labelledby="highlights-title">
+  <h2 id="highlights-title">Tagging highlights</h2>
+  <ul>
+    <li><h3>Find the right remix</h3><p>Search catalogues such as MusicBrainz, Discogs or Beatport by artist, title and mix name. The command-line lookup flags ambiguous editions.</p></li>
+    <li><h3>Identify an unfamiliar track</h3><p>The optional Shazam lookup sends a fingerprint of up to 12 seconds of audio. Compare the result with the tags already in your file.</p></li>
+    <li><h3>Start tagging while files load</h3><p>Quick Tag shows tracks in batches. Use keyboard shortcuts to label the first tracks while OneTagger scans the rest of the folder.</p></li>
+    <li><h3>Reuse tags on the next visit</h3><p>Quick Tag keeps a local SQLite index. When you return to a folder, it reuses tags from unchanged files and reads new or edited tracks.</p></li>
+    <li><h3>Review edits in Library Workbench</h3><p>Send up to 500 tracks to OneTagger. Back in Workbench, choose which tag changes to keep while preserving your cues and ratings.</p></li>
+  </ul>
 </section>
 <section class="journal">
 <aside><h2>Tag your first tracks</h2><p>Make a backup and start with a handful of copies. Saving edits in OneTagger changes the tags in your audio files.</p></aside>
