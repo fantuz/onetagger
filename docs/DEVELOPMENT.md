@@ -136,4 +136,6 @@ The repository is also a Homebrew tap. The formula builds the frontend and both 
 
 On packaging changes, the Homebrew workflow builds the checkout on macOS 15 Intel. The macOS 26 Apple Silicon build also installs the published source formula using the runner already allocated for the release ZIP. Both checks exercise the installed command paths and open the app through a Finder symlink. The macOS 15 Apple Silicon job exercises the macOS 26 release ZIP independently.
 
+The Intel job also accepts the published source on manual runs. In both modes, `ci/test_homebrew_macos.sh` installs the core tap on the disposable hosted runner and checks out a fixed revision with Intel bottles. When refreshing this pin, check both source modes. Apple Silicon continues to use Homebrew's current API. The test pin does not change the public formula.
+
 After a public release, **Pin Homebrew to the published release** checks the release, Git tag and source commit before preparing a formula-only pull request. Review and merge it to update the tap. To retry, run that workflow on `master`. If repository policy prevents GitHub Actions from opening the pull request, the run summary provides a comparison link for opening it manually. Draft releases leave the public pin in place.
