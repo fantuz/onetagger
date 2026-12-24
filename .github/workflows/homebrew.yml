@@ -40,9 +40,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 ci/homebrew_pin.py check
-      - name: Build from source and launch the installed app
+      - name: Build from source with pinned Intel dependencies and launch the installed app
         env:
           SOURCE: ${{ inputs.source || 'checkout' }}
-          # This hosted image includes Homebrew/core with bottles for Intel Sequoia.
-          HOMEBREW_NO_INSTALL_FROM_API: '1'
         run: bash ci/test_homebrew_macos.sh "$SOURCE" x86_64
