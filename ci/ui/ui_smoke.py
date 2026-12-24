@@ -623,6 +623,8 @@ class BrowserTests(unittest.TestCase):
             expect(dialog).to_have_count(0)
             page.get_by_test_id('nav-quicktag').click()
             expect(page.get_by_role('button', name='Play', exact=True)).to_be_visible()
+            # The shared footer can appear before the QuickTag view mounts.
+            expect(page.get_by_test_id('quicktag-sort-title')).to_be_visible()
             page.get_by_test_id('nav-home').click()
             expect(page.get_by_role('button', name='Play', exact=True)).to_have_count(0)
             page.get_by_test_id('settings-open').click()
