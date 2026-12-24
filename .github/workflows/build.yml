@@ -329,15 +329,15 @@ jobs:
           mkdir -p dist
           bash ci/sign_macos_app.sh target/release/bundle/osx/OneTagger.app "dist/OneTagger-$PLATFORM.zip" "$RUNNER_TEMP/onetagger-signing.json"
           zip -j "dist/OneTagger-$PLATFORM-cli.zip" target/release/onetagger-cli
-      - name: Open the relocated app and exercise the packaged CLI
+      - name: Rehearse the disk image, open the relocated app and test the CLI
         if: runner.os == 'macOS'
-        timeout-minutes: 5
+        timeout-minutes: 10
         env:
           MAC_ARCH: ${{ matrix.arch }}
           PLATFORM: ${{ matrix.artifact }}
         run: |
           python ci/smoke_macos_package.py --app-archive "dist/OneTagger-$PLATFORM.zip" \
-            --cli-archive "dist/OneTagger-$PLATFORM-cli.zip" --arch "$MAC_ARCH"
+            --cli-archive "dist/OneTagger-$PLATFORM-cli.zip" --arch "$MAC_ARCH" --rehearse-dmg
       - name: Verify the published Homebrew source pin
         if: matrix.artifact == 'macos-arm64' && needs.frontend.outputs.test-homebrew == 'true'
         env:

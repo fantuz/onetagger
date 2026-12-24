@@ -1,4 +1,4 @@
-"""Read the identity of OneTagger's signed Mach-O executable on macOS."""
+"""Read the identity of a signed OneTagger executable, app or disk image."""
 
 import argparse
 import hashlib
@@ -31,8 +31,8 @@ def signature_fields(report: str) -> dict:
     }
 
 
-def developer_fields(report: str, team: str) -> dict:
-    """Require the secure timestamp and hardened runtime on both binaries."""
+def developer_fields(report: str, team: str, *, disk_image=False) -> dict:
+    """Disk images require a timestamp but have no executable runtime."""
     fields = {}
     for key in ("Identifier", "TeamIdentifier", "Timestamp", "CDHash"):
         values = re.findall(rf"^{key}=(.+)$", report, re.MULTILINE)
@@ -42,8 +42,9 @@ def developer_fields(report: str, team: str) -> dict:
     if (fields["TeamIdentifier"] != team or not re.fullmatch(r"[A-Z0-9]{10}", team)
             or not re.fullmatch(r"[a-fA-F0-9]{40}", fields["CDHash"])
             or not re.search(r"^Authority=Developer ID Application: ", report, re.MULTILINE)
-            or not re.search(r"^CodeDirectory .*flags=0x[0-9a-fA-F]+\([^)]*\bruntime\b", report, re.MULTILINE)):
-        raise ValueError("Expected a hardened Developer ID Application signature from the configured team")
+            or (not disk_image and not re.search(
+                r"^CodeDirectory .*flags=0x[0-9a-fA-F]+\([^)]*\bruntime\b", report, re.MULTILINE))):
+        raise ValueError("Unexpected Developer ID Application signature")
     return {"identifier": fields["Identifier"], "signature": "developer-id", "team_id": team,
             "cdhash": fields["CDHash"].lower()}
 
@@ -63,6 +64,8 @@ def verified_identity(app: Path, team=None) -> dict:
     subprocess.run(verify + [str(app)], check=True)
     report = subprocess.check_output(["/usr/bin/codesign", "--display", "--verbose=4", str(app)],
                                      stderr=subprocess.STDOUT, text=True)
+    if app.suffix == ".dmg" and team is not None:
+        return developer_fields(report, team, disk_image=True)
     identity = signature_fields(report) if team is None else developer_fields(report, team)
     binary = app / "Contents/MacOS/onetagger" if bundle else app
     identity["architecture"] = architecture(binary)

@@ -67,7 +67,7 @@ jobs:
         run: python3 ci/release.py plan
 
   sign:
-    name: Sign and notarize Intel and Apple Silicon app and CLI
+    name: Sign and notarize Intel and Apple Silicon app, CLI and disk images
     needs: plan
     if: >-
       needs.plan.outputs.release == 'true' && github.repository == 'fantuz/onetagger' &&
@@ -75,7 +75,8 @@ jobs:
       (github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch')
     environment: apple-signing
     runs-on: macos-15-intel
-    timeout-minutes: 110
+    # Two sequential 45-minute submissions per CPU, plus packaging and checks.
+    timeout-minutes: 220
     permissions:
       contents: read
       actions: read
@@ -112,7 +113,7 @@ jobs:
           path: ${{ runner.temp }}/release-artifacts
           merge-multiple: false
           digest-mismatch: error
-      - name: Require Developer ID, Apple acceptance and both app tickets
+      - name: Require Developer ID, Apple acceptance and all app and disk image tickets
         if: steps.check.outputs.prior_run == ''
         env:
           APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
@@ -164,7 +165,7 @@ jobs:
           path: ${{ runner.temp }}/signed-macos
           merge-multiple: true
           digest-mismatch: error
-      - name: Check Gatekeeper, the app ticket, Finder launch and CLI
+      - name: Check Gatekeeper, mounted disk image, both tickets, Finder launch and CLI
         env:
           PLATFORM: ${{ matrix.platform }}
           MAC_ARCH: ${{ matrix.arch }}

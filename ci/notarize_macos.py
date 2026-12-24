@@ -12,12 +12,12 @@ import tempfile
 from uuid import UUID
 import zipfile
 
+from macos_dmg import APP, create_image
 from macos_signature import architecture, verified_identity
-from release_tools import MACOS_ARCHES, PACKAGES, checked_version, sha256, verify_artifacts, write_manifest
+from release_tools import MACOS_ARCHES, RELEASE_PACKAGES, checked_version, sha256, verify_artifacts, write_manifest
 
 
 CI = Path(__file__).resolve().parent
-APP = "OneTagger.app"
 BUNDLE_ID = "com.marekkon5.onetagger"
 APP_FILES = {
     APP + "/Contents/" + part for part in (
@@ -60,6 +60,10 @@ def sign(item, keychain, fingerprint, *, app):
 def submit(payload, keychain):
     request = payload.parent / "submission.zip"
     run("/usr/bin/ditto", "-c", "-k", "--keepParent", payload, request)
+    return submit_file(request, keychain)
+
+
+def submit_file(request, keychain):
     reply = json.loads(subprocess.check_output([
         "/usr/bin/xcrun", "notarytool", "submit", request, "--keychain-profile", "onetagger-notary",
         "--keychain", keychain, "--wait", "--timeout", "45m", "--output-format", "json",
@@ -69,6 +73,21 @@ def submit(payload, keychain):
         raise ValueError(f"Apple did not accept submission {submission}")
     print("Apple accepted submission", submission, flush=True)
     return str(submission)
+
+
+def sign_image(app, app_zip, keychain, fingerprint, team):
+    image = app_zip.with_suffix(".dmg")
+    create_image(app, image)
+    run("/usr/bin/codesign", "--keychain", keychain, "--sign", fingerprint,
+        "--identifier", BUNDLE_ID + ".dmg", "--timestamp", image)
+    identity = verified_identity(image, team)
+    submission = submit_file(image, keychain)
+    run("/usr/bin/xcrun", "stapler", "staple", image)
+    run("/usr/bin/xcrun", "stapler", "validate", image)
+    if verified_identity(image, team) != identity:
+        raise ValueError("Disk image signature changed during stapling")
+    return {"identity": identity, "sha256": sha256(image), "app_zip_sha256": sha256(app_zip),
+            "notarization": {"id": submission, "status": "Accepted", "stapled": image.name}}
 
 
 def sign_pair(platform, original, final, source_info, keychain, fingerprint, team):
@@ -108,9 +127,10 @@ def sign_pair(platform, original, final, source_info, keychain, fingerprint, tea
             raise ValueError("Signed executable changed during packaging")
         run("/usr/bin/xcrun", "stapler", "validate", check / APP)
         identity.update(cli=cli_identity, source_manifest_sha256=sha256(manifest),
+                        disk_image=sign_image(check / APP, final / app_zip, keychain, fingerprint, team),
                         notarization={"id": submission, "status": "Accepted", "stapled": APP})
         (final / f"SHA256SUMS-{platform}.txt").write_text(
-            "".join(f"{sha256(final / name)}  {name}\n" for name in sorted(PACKAGES[platform])),
+            "".join(f"{sha256(final / name)}  {name}\n" for name in sorted(RELEASE_PACKAGES[platform])),
             encoding="utf-8",
         )
         write_manifest(final, *source_info, platform, identity, original_manifest=manifest)

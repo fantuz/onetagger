@@ -110,8 +110,15 @@ positive, [submit the exact file to G DATA for review](https://www.gdata.de/help
 
 Choose Apple Silicon ARM64 or Intel x86-64 from the
 [official release](https://github.com/fantuz/onetagger/releases/latest).
-Compare the ZIP's SHA-256 digest with its entry in the matching checksum file.
-Extract the app ZIP in Finder, move **OneTagger.app** to **Applications** and open it.
+Compare the download's SHA-256 digest with its entry in the matching checksum file.
+
+- **Disk image**. If the release lists `OneTagger-macos-arm64.dmg` or
+  `OneTagger-macos-intel.dmg`, open the image for your Mac. Drag
+  **OneTagger.app** to the **Applications** shortcut, eject the disk image
+  and open OneTagger from Applications. The image has its own Developer ID
+  signature and stapled notarization ticket.
+- **Application ZIP**. Extract it in Finder and move **OneTagger.app** to
+  **Applications**. Both formats contain the same app. The CLI is a separate ZIP.
 
 Starting with v2.6.8, the release app and CLI use Developer ID signatures and
 undergo Apple notarization. The app includes a stapled ticket. macOS may need
@@ -133,8 +140,8 @@ must be signed by the same team or by Apple. See
 [plugin safety](SECURITY.md#files-providers-and-plugins) before installing them.
 
 For releases with an **App signing identity** link, download the manifest from
-the same row as your ZIP. To compare the installed app's CDHash with the Apple
-Silicon manifest in Downloads, run the following command. For an Intel ZIP,
+the same row as your download. To compare the installed app's CDHash with the Apple
+Silicon manifest in Downloads, run the following command. For an Intel download,
 use `release-manifest-macos-intel.json`. A match prints the manifest's CDHash.
 
 ```sh
