@@ -1,5 +1,13 @@
 ## Unreleased (fantuz fork)
 
+## 2.6.8 — 2026-12-24
+
+### Mac downloads
+
+- The macOS app and standalone CLI now use Developer ID signing and Apple notarization on Intel and Apple Silicon. The app carries a stapled ticket for offline checks. Keep the CLI online for its first Gatekeeper check.
+- Hardened runtime library validation is enabled. Native plugins that are unsigned or signed by a different team may require a local source build. Check plugin compatibility before switching a working installation.
+- Each Mac download has a checksum and release manifest. The release workflow checks both architectures and runs the signed Apple Silicon package on macOS 15 and 26 before publication.
+
 ## 2.6.7 — 2026-12-06
 
 ### Playback and Windows installation

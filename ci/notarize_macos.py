@@ -1,0 +1,143 @@
+"""Sign tested inputs without running either executable in the credentialed job."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+from uuid import UUID
+import zipfile
+
+from macos_signature import architecture, verified_identity
+from release_tools import MACOS_ARCHES, PACKAGES, checked_version, sha256, verify_artifacts, write_manifest
+
+
+CI = Path(__file__).resolve().parent
+APP = "OneTagger.app"
+BUNDLE_ID = "com.marekkon5.onetagger"
+APP_FILES = {
+    APP + "/Contents/" + part for part in (
+        "Info.plist", "PkgInfo", "Resources/icon.icns", "MacOS/onetagger", "_CodeSignature/CodeResources"
+    )
+}
+
+
+def unpack_build(archive, expected, destination):
+    # Copy only the exact regular files from ci/package_macos.py. Do not extract
+    # user-controlled paths, resource forks, symlinks or additional executables.
+    with zipfile.ZipFile(archive) as package:
+        files = [entry for entry in package.infolist()
+                 if not entry.is_dir() and not entry.filename.startswith("__MACOSX/")]
+        if len(files) != len(expected) or {entry.filename for entry in files} != expected:
+            raise ValueError("Unexpected macOS ZIP contents")
+        for entry in files:
+            mode = stat.S_IFMT(entry.external_attr >> 16)
+            if mode not in (0, stat.S_IFREG) or not 0 < entry.file_size <= 512 * 1024 * 1024:
+                raise ValueError("Expected a regular macOS package file")
+            target = destination / entry.filename
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with package.open(entry) as source, target.open("xb") as output:
+                shutil.copyfileobj(source, output)
+            if target.name in ("onetagger", "onetagger-cli"):
+                target.chmod(0o755)
+
+
+def run(*args):
+    subprocess.run(args, check=True, timeout=180)
+
+
+def sign(item, keychain, fingerprint, *, app):
+    options = (["--entitlements", CI / "onetagger.entitlements"] if app
+               else ["--identifier", BUNDLE_ID + ".cli"])
+    run("/usr/bin/codesign", "--force", "--keychain", keychain, "--sign", fingerprint,
+        "--options", "runtime", "--timestamp", *options, item)
+
+
+def submit(payload, keychain):
+    request = payload.parent / "submission.zip"
+    run("/usr/bin/ditto", "-c", "-k", "--keepParent", payload, request)
+    reply = json.loads(subprocess.check_output([
+        "/usr/bin/xcrun", "notarytool", "submit", request, "--keychain-profile", "onetagger-notary",
+        "--keychain", keychain, "--wait", "--timeout", "45m", "--output-format", "json",
+    ], text=True, timeout=2820))
+    submission = UUID(str(reply.get("id")))
+    if not submission.int or reply.get("status") != "Accepted":
+        raise ValueError(f"Apple did not accept submission {submission}")
+    print("Apple accepted submission", submission, flush=True)
+    return str(submission)
+
+
+def sign_pair(platform, original, final, source_info, keychain, fingerprint, team):
+    arch = MACOS_ARCHES[platform][0]
+    manifest = original / f"release-manifest-{platform}.json"
+    app_zip = f"OneTagger-{platform}.zip"
+    cli_zip = f"OneTagger-{platform}-cli.zip"
+    with tempfile.TemporaryDirectory(prefix="OneTagger signing ") as scratch:
+        root = Path(scratch)
+        payload = root / "OneTagger"
+        unpack_build(original / app_zip, APP_FILES, payload)
+        unpack_build(original / cli_zip, {"onetagger-cli"}, payload)
+        app, cli = payload / APP, payload / "onetagger-cli"
+        before = verified_identity(app)
+        if (before != json.loads(manifest.read_text())["macos_signing"]
+                or before["architecture"] != arch or architecture(cli) != arch):
+            raise ValueError(f"Unexpected input identity for {platform}")
+        sign(cli, keychain, fingerprint, app=False)
+        sign(app, keychain, fingerprint, app=True)
+        identity = verified_identity(app, team)
+        cli_identity = verified_identity(cli, team)
+        if identity["identifier"] != BUNDLE_ID or cli_identity["identifier"] != BUNDLE_ID + ".cli":
+            raise ValueError("Unexpected Developer ID executable identifier")
+        submission = submit(payload, keychain)
+        run("/usr/bin/xcrun", "stapler", "staple", app)
+        run("/usr/bin/xcrun", "stapler", "validate", app)
+        final.mkdir()
+        run("/usr/bin/ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", app, final / app_zip)
+        with zipfile.ZipFile(final / cli_zip, "x", zipfile.ZIP_DEFLATED) as archive:
+            archive.write(cli, cli.name)
+        check = root / "Extracted"
+        check.mkdir()
+        for name in (app_zip, cli_zip):
+            run("/usr/bin/ditto", "-x", "-k", final / name, check)
+        if (verified_identity(check / APP, team) != identity
+                or verified_identity(check / cli.name, team) != cli_identity):
+            raise ValueError("Signed executable changed during packaging")
+        run("/usr/bin/xcrun", "stapler", "validate", check / APP)
+        identity.update(cli=cli_identity, source_manifest_sha256=sha256(manifest),
+                        notarization={"id": submission, "status": "Accepted", "stapled": APP})
+        (final / f"SHA256SUMS-{platform}.txt").write_text(
+            "".join(f"{sha256(final / name)}  {name}\n" for name in sorted(PACKAGES[platform])),
+            encoding="utf-8",
+        )
+        write_manifest(final, *source_info, platform, identity, original_manifest=manifest)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("original", type=Path)
+    parser.add_argument("signed", type=Path)
+    args = parser.parse_args()
+    source = os.environ["RELEASE_SHA"]
+    repository = os.environ["GITHUB_REPOSITORY"]
+    if (sys.platform != "darwin" or repository != "fantuz/onetagger"
+            or os.environ["GITHUB_REF"] != "refs/heads/master"
+            or os.environ["GITHUB_EVENT_NAME"] not in ("workflow_run", "workflow_dispatch")
+            or os.environ["GITHUB_SHA"] != source
+            or subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() != source):
+        raise ValueError("Only the reviewed master release commit can be signed")
+    info = (checked_version(), source, repository, os.environ["BUILD_RUN_ID"])
+    verify_artifacts(args.original, *info)
+    args.signed.mkdir()
+    for platform in MACOS_ARCHES:
+        name = "onetagger-" + platform
+        sign_pair(platform, args.original / name, args.signed / name, info,
+                  os.environ["APPLE_KEYCHAIN"], os.environ["APPLE_SIGN_ID"], os.environ["APPLE_TEAM_ID"])
+    verify_artifacts(args.original, *info, notarized=args.signed)
+
+
+if __name__ == "__main__":
+    main()

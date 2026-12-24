@@ -15,7 +15,7 @@ CI = Path(__file__).resolve().parent
 BUNDLE_ID = "com.marekkon5.onetagger"
 
 
-def check_installed(app, cli, arch, version, scratch):
+def check_installed(app, cli, arch, version, scratch, signing=None):
     executable = app / "Contents/MacOS/onetagger"
     info = json.loads(subprocess.check_output(["/usr/bin/plutil", "-convert", "json", "-o", "-",
                                               app / "Contents/Info.plist"]))
@@ -29,9 +29,16 @@ def check_installed(app, cli, arch, version, scratch):
     for key, value in expected.items():
         if info.get(key) != value:
             raise ValueError(f"Installed {app}: {key} is {info.get(key)!r}, expected {value!r}")
-    before = verified_identity(app)
+    team = signing["team_id"] if signing is not None else None
+    before = verified_identity(app, team)
     if before["identifier"] != BUNDLE_ID or before["architecture"] != arch or architecture(cli) != arch:
         raise ValueError(f"Expected {BUNDLE_ID} and a native {arch} GUI and CLI")
+    if signing is not None:
+        if (any(signing.get(k) != v for k, v in before.items())
+                or verified_identity(cli, team) != signing["cli"]):
+            raise ValueError("Signed app or CLI differs from the protected release")
+        subprocess.run(["/usr/bin/xcrun", "stapler", "validate", app], check=True)
+        subprocess.run(["/usr/sbin/spctl", "--assess", "--type", "execute", "--verbose=2", app], check=True)
 
     cli_home = scratch / "CLI home"
     cli_home.mkdir()
@@ -57,7 +64,7 @@ def check_installed(app, cli, arch, version, scratch):
     subprocess.run(["xcrun", "clang", "-fobjc-arc", "-mmacosx-version-min=11.0", CI / "macos_window.m",
                     "-framework", "AppKit", "-framework", "CoreGraphics", "-o", helper], check=True, timeout=60)
     subprocess.run([helper, app, BUNDLE_ID, home, log], check=True, timeout=120)
-    if verified_identity(app) != before:
+    if verified_identity(app, team) != before:
         raise ValueError("Installed OneTagger bundle or executable changed during Finder launch")
     print(f"Verified OneTagger {version}, native CLI FLAC decode and installed bundle: "
           f"{json.dumps(before, sort_keys=True)}")
@@ -73,9 +80,23 @@ def main():
     cli.add_argument("--cli-archive", type=Path, help="Packaged CLI ZIP")
     parser.add_argument("--arch", choices=("arm64", "x86_64"), required=True)
     parser.add_argument("--version", default=(CI.parent / "VERSION").read_text().strip())
+    parser.add_argument("--signed-manifest", type=Path, help="Require the notarized release app and CLI")
     args = parser.parse_args()
     if bool(args.app_archive) != bool(args.cli_archive):
         parser.error("Supply either both release archives or both installed paths")
+    signing = None
+    if args.signed_manifest:
+        if not args.app_archive:
+            parser.error("Signed release qualification requires the exact two ZIPs")
+        from release_tools import sha256
+        receipt = json.loads(args.signed_manifest.read_text(encoding="utf-8"))
+        signing = receipt["macos_signing"]
+        if (receipt["schema"] != 3 or receipt["version"] != args.version
+                or signing["signature"] != "developer-id" or signing["notarization"]["status"] != "Accepted"
+                or signing["notarization"]["stapled"] != "OneTagger.app"
+                or any(sha256(path) != receipt["sha256"][path.name]
+                       for path in (args.app_archive, args.cli_archive))):
+            parser.error("Expected validated notarized release ZIPs")
     if sys.platform != "darwin" or platform.machine() != args.arch:
         parser.error(f"Run from a native {args.arch} macOS GUI session")
 
@@ -90,7 +111,7 @@ def main():
             subprocess.run(["ditto", "-x", "-k", args.app_archive, unpacked], check=True)
             subprocess.run(["ditto", unpacked / "OneTagger.app", installed], check=True)
             subprocess.run(["ditto", "-x", "-k", args.cli_archive, cli_dir], check=True)
-            check_installed(installed, cli_dir / "onetagger-cli", args.arch, args.version, scratch)
+            check_installed(installed, cli_dir / "onetagger-cli", args.arch, args.version, scratch, signing)
         else:
             # Preserve the user-facing symlink here. The native helper checks
             # that LaunchServices resolved it to the exact expected executable.

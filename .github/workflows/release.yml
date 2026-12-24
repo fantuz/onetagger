@@ -13,6 +13,11 @@ on:
         type: string
         required: false
         default: ''
+      signed_artifact_id:
+        description: For recovery, reuse the protected signed artifact ID from this exact Build
+        type: string
+        required: false
+        default: ''
       publish:
         description: Publish when verified (unchecked prepares or resumes a draft)
         type: boolean
@@ -61,10 +66,120 @@ jobs:
           AUTOMATIC_RELEASE: ${{ github.event_name == 'workflow_run' }}
         run: python3 ci/release.py plan
 
+  sign:
+    name: Sign and notarize Intel and Apple Silicon app and CLI
+    needs: plan
+    if: >-
+      needs.plan.outputs.release == 'true' && github.repository == 'fantuz/onetagger' &&
+      github.ref == 'refs/heads/master' && github.sha == needs.plan.outputs.source &&
+      (github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch')
+    environment: apple-signing
+    runs-on: macos-15-intel
+    timeout-minutes: 110
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id || inputs.signed_artifact_id }}
+      run_id: ${{ steps.check.outputs.prior_run || github.run_id }}
+    env:
+      BUILD_RUN_ID: ${{ needs.plan.outputs.run_id }}
+      RELEASE_SHA: ${{ needs.plan.outputs.source }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.source }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Recheck master, the Build and any signed artifact after approval
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_DEFAULT_BRANCH: master
+          EXPECTED_VERSION: ${{ needs.plan.outputs.version }}
+          EXPECTED_SOURCE: ${{ needs.plan.outputs.source }}
+          EXPECTED_ARTIFACT_IDS: ${{ needs.plan.outputs.artifact_ids }}
+          SIGNED_ARTIFACT_ID: ${{ inputs.signed_artifact_id }}
+        run: python3 ci/release.py signing-source
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.check.outputs.prior_run == ''
+        with:
+          artifact-ids: ${{ needs.plan.outputs.artifact_ids }}
+          run-id: ${{ needs.plan.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/release-artifacts
+          merge-multiple: false
+          digest-mismatch: error
+      - name: Require Developer ID, Apple acceptance and both app tickets
+        if: steps.check.outputs.prior_run == ''
+        env:
+          APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGN_ID: ${{ secrets.APPLE_SIGN_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: bash ci/apple-keychain.sh python3 ci/notarize_macos.py "$RUNNER_TEMP/release-artifacts" "$RUNNER_TEMP/signed-macos"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        if: steps.check.outputs.prior_run == ''
+        with:
+          name: onetagger-signed-${{ needs.plan.outputs.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/signed-macos
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  qualify:
+    name: Test notarized packages on ${{ matrix.runner }}
+    needs: [plan, sign]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: macos-15-intel, platform: macos-intel, arch: x86_64}
+          - {runner: macos-26, platform: macos-arm64, arch: arm64}
+          - {runner: macos-15, platform: macos-arm64, arch: arm64}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.source }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.sign.outputs.artifact_id }}
+          run-id: ${{ needs.sign.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/signed-macos
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Check Gatekeeper, the app ticket, Finder launch and CLI
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          MAC_ARCH: ${{ matrix.arch }}
+          SIGNED: ${{ runner.temp }}/signed-macos
+        run: |
+          folder="$SIGNED/onetagger-$PLATFORM"
+          (cd "$folder" && shasum -a 256 --check "SHA256SUMS-$PLATFORM.txt")
+          python3 ci/smoke_macos_package.py --arch "$MAC_ARCH" \
+            --app-archive "$folder/OneTagger-$PLATFORM.zip" \
+            --cli-archive "$folder/OneTagger-$PLATFORM-cli.zip" \
+            --signed-manifest "$folder/release-manifest-$PLATFORM.json"
+
   publish:
     name: Verify packages and release
-    needs: plan
-    if: needs.plan.outputs.release == 'true'
+    needs: [plan, sign, qualify]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -83,6 +198,14 @@ jobs:
           path: ${{ runner.temp }}/release-artifacts
           merge-multiple: false
           digest-mismatch: error
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.sign.outputs.artifact_id }}
+          run-id: ${{ needs.sign.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/signed-macos
+          merge-multiple: true
+          digest-mismatch: error
       - name: Verify provenance, create or resume the draft, and finish publication
         env:
           GH_TOKEN: ${{ github.token }}
@@ -92,7 +215,7 @@ jobs:
           RELEASE_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           RELEASE_ARTIFACTS: ${{ runner.temp }}/release-artifacts
           PUBLISH_RELEASE: ${{ github.event_name == 'workflow_run' || inputs.publish }}
-        run: python3 ci/release.py publish --assets "$RELEASE_ARTIFACTS"
+        run: python3 ci/release.py publish --assets "$RELEASE_ARTIFACTS" --notarized "$RUNNER_TEMP/signed-macos"
 
   homebrew:
     name: Update the tap after publication

@@ -11,6 +11,7 @@ import struct
 import subprocess
 import sys
 import tomllib
+from uuid import UUID
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -140,18 +141,53 @@ def provenance(version, source, repository, run_id, platform):
             "repository": repository, "run_id": str(run_id), "platform": platform}
 
 
-def verify_macos_signing(directory, platform, version, signing):
+def verify_macos_signing(directory, platform, version, signing, original_manifest=None):
     arch, cpu_type = MACOS_ARCHES[platform]
     fields = {"architecture", "cdhash", "executable_sha256", "identifier", "signature"}
-    if not isinstance(signing, dict) or set(signing) != fields or not all(isinstance(v, str) for v in signing.values()):
+    signed = original_manifest is not None
+    if signed:
+        fields.add("team_id")
+    extra = {"cli", "notarization", "source_manifest_sha256"} if signed else set()
+    if not isinstance(signing, dict) or set(signing) != fields | extra:
         raise ValueError(f"Expected signing metadata for {platform}")
-    if (signing["signature"] != "adhoc" or signing["architecture"] != arch or
-            not re.fullmatch("[0-9a-f]{40}", signing["cdhash"]) or
-            not re.fullmatch("[0-9a-f]{64}", signing["executable_sha256"])):
-        raise ValueError(f"Invalid signing metadata for {platform}")
+
+    def check_identity(identity):
+        if (not isinstance(identity, dict) or set(identity) != fields
+                or not all(isinstance(v, str) for v in identity.values())
+                or identity["signature"] != ("developer-id" if signed else "adhoc")
+                or identity["architecture"] != arch
+                or not re.fullmatch("[0-9a-f]{40}", identity["cdhash"])
+                or not re.fullmatch("[0-9a-f]{64}", identity["executable_sha256"])):
+            raise ValueError(f"Invalid signing metadata for {platform}")
+
+    def check_binary(archive, name, identity):
+        with archive.open(name) as source:
+            if source.read(8) != struct.pack("<II", 0xFEEDFACF, cpu_type):
+                raise ValueError(f"Unexpected Mach-O architecture for {platform}")
+            source.seek(0)
+            if hashlib.file_digest(source, "sha256").hexdigest() != identity["executable_sha256"]:
+                raise ValueError(f"Signed executable checksum mismatch for {platform}")
+
+    check_identity({k: signing[k] for k in fields})
 
     cargo = tomllib.loads((ROOT / "crates/onetagger/Cargo.toml").read_text(encoding="utf-8"))
     identifier = cargo["package"]["metadata"]["bundle"]["identifier"]
+    if signed:
+        cli = signing["cli"]
+        check_identity(cli)
+        if (not re.fullmatch("[A-Z0-9]{10}", signing["team_id"]) or cli["team_id"] != signing["team_id"]
+                or cli["identifier"] != identifier + ".cli"
+                or signing["source_manifest_sha256"] != sha256(original_manifest)):
+            raise ValueError(f"Developer ID or source manifest mismatch for {platform}")
+        ticket = signing["notarization"]
+        submission = UUID(str(ticket.get("id"))) if isinstance(ticket, dict) else None
+        if not submission or not submission.int or ticket != {
+                "id": str(submission), "status": "Accepted", "stapled": "OneTagger.app"}:
+            raise ValueError(f"Missing Apple acceptance or stapled app for {platform}")
+        with zipfile.ZipFile(directory / f"OneTagger-{platform}-cli.zip") as archive:
+            if archive.namelist() != ["onetagger-cli"]:
+                raise ValueError("Expected exactly one signed CLI")
+            check_binary(archive, "onetagger-cli", cli)
     contents = "OneTagger.app/Contents/"
     plist = contents + "Info.plist"
     executable = contents + "MacOS/onetagger"
@@ -174,15 +210,11 @@ def verify_macos_signing(directory, platform, version, signing):
                 info.get("CFBundleShortVersionString") != version):
             raise ValueError(f"Signing metadata or version disagrees with the app bundle for {platform}")
         # codesign checks the signature on macOS. The release host reads the exact signed bytes.
-        with archive.open(executable) as source:
-            if source.read(8) != struct.pack("<II", 0xFEEDFACF, cpu_type):
-                raise ValueError(f"Unexpected Mach-O architecture for {platform}")
-            source.seek(0)
-            if hashlib.file_digest(source, "sha256").hexdigest() != signing["executable_sha256"]:
-                raise ValueError(f"Signed executable checksum mismatch for {platform}")
+        check_binary(archive, executable, signing)
 
 
-def write_manifest(directory, version, source, repository, run_id, platform, macos_signing=None):
+def write_manifest(directory, version, source, repository, run_id, platform, macos_signing=None,
+                   *, original_manifest=None):
     manifest = provenance(version, source, repository, run_id, platform)
     checksums = f"SHA256SUMS-{platform}.txt"
     expected = PACKAGES[platform] | {checksums}
@@ -191,7 +223,9 @@ def write_manifest(directory, version, source, repository, run_id, platform, mac
     if any(p.is_symlink() or not p.is_file() or p.stat().st_size == 0 for p in directory.iterdir()):
         raise ValueError("Only nonempty regular release files are allowed")
     if platform in MACOS_ARCHES:
-        verify_macos_signing(directory, platform, version, macos_signing)
+        verify_macos_signing(directory, platform, version, macos_signing, original_manifest)
+        if original_manifest is not None:
+            manifest["schema"] = 3
         manifest["macos_signing"] = macos_signing
     elif macos_signing is not None:
         raise ValueError("Signing metadata is only expected for macOS")
@@ -200,14 +234,27 @@ def write_manifest(directory, version, source, repository, run_id, platform, mac
         json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
-def verify_artifacts(directory, version, source, repository, run_id):
+def verify_artifacts(directory, version, source, repository, run_id, *, notarized=None):
     expected_dirs = {"onetagger-" + p for p in PACKAGES}
     if {p.name for p in directory.iterdir()} != expected_dirs:
         raise ValueError("All four native platform artifacts are required")
+    if notarized is not None:
+        # Check the original Build independently, then bind each signed pair to
+        # its exact source manifest. Linux and Windows still come from Build.
+        verify_artifacts(directory, version, source, repository, run_id)
+        if (notarized.is_symlink() or not notarized.is_dir()
+                or {p.name for p in notarized.iterdir()} != {"onetagger-" + p for p in MACOS_ARCHES}):
+            raise ValueError("Both notarized platforms are required")
     assets = []
+    submissions = set()
+    teams = set()
     for platform, packages in PACKAGES.items():
         folder = directory / ("onetagger-" + platform)
         manifest_name = f"release-manifest-{platform}.json"
+        signed = notarized is not None and platform in MACOS_ARCHES
+        original = folder / manifest_name if signed else None
+        if signed:
+            folder = notarized / folder.name
         sums_name = f"SHA256SUMS-{platform}.txt"
         expected_files = packages | {sums_name, manifest_name}
         if folder.is_symlink() or not folder.is_dir():
@@ -218,6 +265,8 @@ def verify_artifacts(directory, version, source, repository, run_id):
             raise ValueError("Only nonempty regular release files are allowed")
         manifest = json.loads((folder / manifest_name).read_text(encoding="utf-8"))
         expected = provenance(version, source, repository, run_id, platform)
+        if signed:
+            expected["schema"] = 3
         signing = manifest.pop("macos_signing", None) if platform in MACOS_ARCHES else None
         digests = manifest.pop("sha256", {})
         if manifest != expected or type(manifest["schema"]) is not int:
@@ -231,8 +280,13 @@ def verify_artifacts(directory, version, source, repository, run_id):
         if len(lines) != len(packages) or set(lines) != {f"{digests[n]}  {n}" for n in packages}:
             raise ValueError("Native checksum file does not match the release packages")
         if platform in MACOS_ARCHES:
-            verify_macos_signing(folder, platform, version, signing)
+            verify_macos_signing(folder, platform, version, signing, original)
+            if signed:
+                submissions.add(signing["notarization"]["id"])
+                teams.add(signing["team_id"])
         assets.extend(folder / name for name in sorted(expected_files))
+    if notarized is not None and (len(submissions) != len(MACOS_ARCHES) or len(teams) != 1):
+        raise ValueError("Expected distinct Apple submissions from a single team")
     return sorted(assets)
 
 
