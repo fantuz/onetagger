@@ -87,7 +87,8 @@ def archive_settings(source):
         if len(matches) != 1:
             continue
         originals.add(matches[0].group(1).rstrip("/"))
-        blocks[index] = ARCHIVE_URI.sub(f"URIs: mirror+file:{MIRROR_LIST}", block, count=1)
+        # A path is literal text, even on a test host with backslash separators.
+        blocks[index] = ARCHIVE_URI.sub(lambda _: f"URIs: mirror+file:{MIRROR_LIST}", block, count=1)
     if len(originals) == 1:
         return originals.pop(), "".join(blocks)
     return None
