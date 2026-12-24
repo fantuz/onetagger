@@ -10,7 +10,9 @@ OneTagger 2.6.9 adds an easier Mac installation and improves how the editor hand
 - The application ZIP contains the same app. For automation, download the separate CLI ZIP. macOS may need an internet connection to verify the CLI on first use.
 - The [installation guide](https://github.com/fantuz/onetagger/blob/v2.6.9/README.md#installing) covers checksum verification and the signing requirements for native plugins.
 
-### Ogg playback and editing
+### Browser playback and Ogg editing
+
+- Clicking **Play** twice while the browser buffers a track now keeps the original request active. If the browser cannot decode the track, OneTagger can still switch to its WAV preview. Pause and track changes still cancel the pending request.
 
 - OneTagger checks the stream header to tell Vorbis, Opus and Speex apart when files share an Ogg extension. The editor keeps native comments, including repeated custom fields and ratings, across edits.
 - Fixed an inverted check for existing cover art. An unreadable replacement image leaves the previous cover in place. Saving also checks that the destination is still an Ogg file.
@@ -18,6 +20,8 @@ OneTagger 2.6.9 adds an easier Mac installation and improves how the editor hand
 ### Maintenance
 
 Updated the Rust audio, desktop and plugin libraries, the Vue interface, and the tools used for browser tests and automated builds. The new Ogg regression tests cover repeated edits, artwork removal and file size.
+
+The [engineering guide](https://github.com/fantuz/onetagger/blob/v2.6.9/docs/development-practices.md) documents how contributors verify file recovery, provider order and tag read-back. CI checks the guide’s local links and contributor entry points.
 
 [All changes since v2.6.8](https://github.com/fantuz/onetagger/compare/v2.6.8...v2.6.9)
 

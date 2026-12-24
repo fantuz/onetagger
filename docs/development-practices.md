@@ -75,8 +75,12 @@ round trip and native package tests. For an authorized release, use
 `python3 ci/release_tools.py bump` with the intended stable version and run
 `python3 ci/release_tools.py check`. Verify the dated fork changelog,
 successful `master` Build, manifests, CLI and GUI digests and separate
-Homebrew pin PR. Report ad-hoc Mac signing and Windows installer evidence
-precisely, including which OS and architecture were exercised.
+Homebrew pin PR. Record the OS and architecture for Windows installer
+checks and macOS builds. Label ad-hoc Mac checks as rehearsals. For a
+[Developer ID release](DEVELOPMENT.md#developer-id-and-notarization),
+verify the app and CLI submission and the separate disk image submission
+on each architecture. Check the app and image tickets and compare the
+mounted app with the ZIP before publication.
 
 ## From a request to a review
 
