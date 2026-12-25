@@ -11,6 +11,7 @@ import tempfile
 import unittest
 import urllib.error
 from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
 import zipfile
 
 import release
@@ -132,6 +133,25 @@ def make_artifacts(root):
         tools.write_manifest(folder, VERSION, SOURCE, REPO, RUN, platform, signing)
 
 
+def make_notarized(root, signed):
+    for platform, (arch, cpu) in tools.MACOS_ARCHES.items():
+        folder = signed / ("onetagger-" + platform)
+        folder.mkdir()
+        manifest = root / folder.name / f"release-manifest-{platform}.json"
+        identity = make_macos_app(folder / f"OneTagger-{platform}.zip", arch)
+        binary = struct.pack("<II", 0xFEEDFACF, cpu) + b"synthetic signed CLI"
+        with zipfile.ZipFile(folder / f"OneTagger-{platform}-cli.zip", "w") as archive:
+            archive.writestr("onetagger-cli", binary)
+        identity.update(signature="developer-id", team_id="A012345678")
+        cli = dict(identity, identifier=identity["identifier"] + ".cli",
+                   executable_sha256=hashlib.sha256(binary).hexdigest())
+        identity.update(cli=cli, source_manifest_sha256=tools.sha256(manifest),
+                        notarization={"status": "Accepted", "id": str(uuid4()), "stapled": "OneTagger.app"})
+        (folder / f"SHA256SUMS-{platform}.txt").write_text(
+            "".join(f"{tools.sha256(folder / name)}  {name}\n" for name in sorted(tools.PACKAGES[platform])))
+        tools.write_manifest(folder, VERSION, SOURCE, REPO, RUN, platform, identity, original_manifest=manifest)
+
+
 class VersionTests(unittest.TestCase):
     def test_repository_versions_are_synchronized(self):
         tools.checked_version()
@@ -154,8 +174,9 @@ class VersionTests(unittest.TestCase):
                 "source": SOURCE, "run_id": RUN}
         body = release.release_body(plan, REPO)
         self.assertIn(f"https://github.com/{REPO}/blob/v{VERSION}/README.md#first-launch-on-macos", body)
-        self.assertIn("ad-hoc signing", body)
-        self.assertIn("Privacy & Security → Open Anyway", body)
+        self.assertIn("Developer ID", body)
+        self.assertIn("Apple notarization", body)
+        self.assertNotIn("Open Anyway", body)
         self.assertIn("CDHash", body)
         for platform in ("macos-intel", "macos-arm64"):
             row = next(line for line in body.splitlines() if line.startswith(f"| {platform} |"))
@@ -361,8 +382,12 @@ class ArtifactAndPublicationTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name) / "build"
+        self.root.mkdir()
+        self.signed = Path(self.temp.name) / "signed"
+        self.signed.mkdir()
         make_artifacts(self.root)
+        make_notarized(self.root, self.signed)
         self.api = FakeGitHub()
         self.plan = release.plan_release(self.api, RUN, REPO, "master", True)[0]
 
@@ -370,7 +395,42 @@ class ArtifactAndPublicationTests(unittest.TestCase):
         return tools.verify_artifacts(self.root, VERSION, SOURCE, REPO, RUN)
 
     def publish(self, publish=False):
-        return release.publish_release(self.api, self.plan, self.root, REPO, "master", publish)
+        return release.publish_release(self.api, self.plan, self.root, REPO, "master", publish,
+                                       notarized=self.signed)
+
+    def test_publication_requires_two_accepted_submissions_bound_to_the_build(self):
+        with self.assertRaises(ValueError):
+            release.publish_release(self.api, self.plan, self.root, REPO, "master", True)
+        path = self.signed / "onetagger-macos-intel/release-manifest-macos-intel.json"
+        other = self.signed / "onetagger-macos-arm64/release-manifest-macos-arm64.json"
+        other_id = json.loads(other.read_text())["macos_signing"]["notarization"]["id"]
+        original = json.loads(path.read_text())
+        for key, field, value in (
+            ("notarization", "status", "In Progress"), ("notarization", "stapled", ""),
+            ("notarization", "id", other_id), ("notarization", "id", "not-an-id"),
+            ("cli", "team_id", "B012345678"), ("cli", "signature", "adhoc"),
+            ("cli", "executable_sha256", "0" * 64), ("cli", "architecture", "arm64"),
+            (None, "signature", "adhoc"), (None, "source_manifest_sha256", "0" * 64),
+        ):
+            changed = copy.deepcopy(original)
+            signing = changed["macos_signing"]
+            target = signing[key] if key else signing
+            target[field] = value
+            path.write_text(json.dumps(changed))
+            with self.subTest(key=key, field=field, value=value), self.assertRaises(ValueError):
+                self.publish(True)
+        path.write_text(json.dumps(original))
+        other.unlink()
+        with self.assertRaises(ValueError):
+            self.publish(True)
+        self.assertFalse(self.api.writes)
+
+    def test_publisher_uses_only_qualified_macos_assets(self):
+        assets = tools.verify_artifacts(self.root, VERSION, SOURCE, REPO, RUN, notarized=self.signed)
+        self.assertEqual(len(assets), 17)
+        self.assertEqual(len([p for p in assets if p.is_relative_to(self.signed)]), 8)
+        for path in assets:
+            self.assertEqual(path.is_relative_to(self.signed), "macos-" in path.name)
 
     def test_all_native_packages_and_metadata_are_verified(self):
         self.assertEqual(len(self.verify()), 17)

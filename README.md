@@ -108,24 +108,29 @@ positive, [submit the exact file to G DATA for review](https://www.gdata.de/help
 
 ### First launch on macOS
 
-The desktop bundles use ad-hoc signing and ship without Apple notarization.
-Use the [official release](https://github.com/fantuz/onetagger/releases/latest)
-and compare the ZIP's SHA-256 digest with its entry in the matching checksum
-file. Choose Apple Silicon ARM64 or Intel x86-64, extract the ZIP in Finder,
-and move **OneTagger.app** to **Applications**.
+Choose Apple Silicon ARM64 or Intel x86-64 from the
+[official release](https://github.com/fantuz/onetagger/releases/latest).
+Compare the ZIP's SHA-256 digest with its entry in the matching checksum file.
+Extract the app ZIP in Finder, move **OneTagger.app** to **Applications** and open it.
 
-1. Try opening **OneTagger.app**. If macOS says the developer cannot be verified
-   or Apple cannot check the app for malicious software, dismiss the alert.
-2. Go to **System Settings → Privacy & Security**, scroll to **Security**, and
-   click **Open Anyway** for OneTagger.
-3. Confirm **Open** and authenticate if asked. macOS remembers the exception
-   for that app.
+Starting with v2.6.8, the release app and CLI use Developer ID signatures and
+undergo Apple notarization. The app includes a stapled ticket. macOS may need
+internet access to check the standalone CLI on first use. Earlier release apps
+and development builds use ad-hoc signatures.
 
-Apple provides **Open Anyway** after the launch attempt. For a damaged-file or
-malware alert, check a fresh official download and consult Apple's guidance.
-[Apple's Open Anyway instructions](https://support.apple.com/en-us/102445#openanyway)
+To check the installed release app, run
 
-To check a downloaded app, run `codesign --verify --deep --strict --verbose=2 "/Applications/OneTagger.app"`. A successful check confirms the bundle's signed contents are intact. If it fails, download a fresh ZIP and check its SHA-256 before opening it.
+```sh
+codesign --verify --deep --strict --verbose=2 /Applications/OneTagger.app
+spctl --assess --type execute --verbose=2 /Applications/OneTagger.app
+```
+
+If macOS rejects the app, check a fresh official download and its checksum
+before proceeding. See [Apple's guidance on opening apps safely](https://support.apple.com/en-us/102445).
+
+The signed release uses Apple's hardened runtime. Native custom platforms
+must be signed by the same team or by Apple. See
+[plugin safety](SECURITY.md#files-providers-and-plugins) before installing them.
 
 For releases with an **App signing identity** link, download the manifest from
 the same row as your ZIP. To compare the installed app's CDHash with the Apple

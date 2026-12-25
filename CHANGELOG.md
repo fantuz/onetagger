@@ -1,5 +1,24 @@
 ## Unreleased (fantuz fork)
 
+## 2.6.8 — 2026-12-24
+
+OneTagger 2.6.8 brings Apple notarization to both the Mac app and the standalone command-line tool. It also makes French and Italian provider messages more consistent.
+
+### Choosing a Mac download
+
+- **For the desktop app**, choose the Apple Silicon (`arm64`) or Intel ZIP. The Developer ID signature and stapled ticket let macOS check the app offline.
+- **For scripts**, choose the matching `-cli.zip`. The standalone executable is signed and notarized. Keep the Mac online for its first check.
+- **If you use native plugins**, check them before replacing your current installation. Library validation is enabled. Unsigned plugins and plugins signed by a different team may require a local source build.
+
+### Language and installation help
+
+- French and Italian messages use consistent terms for providers and tracks. The underlying tagging rules are unchanged.
+- The [installation guide](https://github.com/fantuz/onetagger/blob/v2.6.8/README.md#installing) explains the desktop and CLI downloads, platform requirements and how the Homebrew source package differs from the release ZIP.
+
+The release checks cover Intel and Apple Silicon, including the same Apple Silicon package on macOS 15 and 26. Each Mac download has a checksum and a release manifest.
+
+[All changes since v2.6.7](https://github.com/fantuz/onetagger/compare/v2.6.7...v2.6.8)
+
 ## 2.6.7 — 2026-12-06
 
 ### Playback and Windows installation

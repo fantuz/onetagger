@@ -11,7 +11,7 @@ import urllib.error
 import urllib.request
 from urllib.parse import quote, urlencode
 
-from release_tools import PACKAGES, release_notes, sha256, verify_artifacts, version_key
+from release_tools import PACKAGES, checked_version, release_notes, sha256, verify_artifacts, version_key
 
 
 class StaleBuild(ValueError):
@@ -175,6 +175,35 @@ def plan_release(read, run_id, repository, branch, automatic=False):
             "notes": notes, "marker": marker}, "Validated release " + tag
 
 
+def signing_source(api, plan, repository, artifact_id):
+    """Bind reviewer approval and optional draft recovery to this master Build."""
+    source = plan["source"]
+    if (repository != "fantuz/onetagger" or source != os.environ["GITHUB_SHA"]
+            or source != os.environ["RELEASE_SHA"] or plan["version"] != checked_version()
+            or os.environ["GITHUB_REF"] != "refs/heads/master"
+            or os.environ["GITHUB_EVENT_NAME"] not in ("workflow_run", "workflow_dispatch")
+            or subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() != source):
+        raise ValueError("Release must run on the reviewed master commit")
+    if not artifact_id:
+        # A read-only token might not see a draft, but it can see the reserved tag.
+        if tag_commit(api, plan["tag"]) is not None or optional(api, "releases/tags/" + plan["tag"]) is not None:
+            raise ValueError("Resume the draft with its original signed artifact ID")
+        return None
+    if os.environ["GITHUB_EVENT_NAME"] != "workflow_dispatch" or not re.fullmatch("[1-9][0-9]*", artifact_id):
+        raise ValueError("Expected a signed artifact ID for manual recovery")
+    artifact = api("actions/artifacts/" + artifact_id)
+    origin = artifact["workflow_run"]
+    run = api("actions/runs/" + str(int(origin["id"])))
+    if (artifact["id"] != int(artifact_id) or artifact["expired"]
+            or not re.fullmatch(r"onetagger-signed-" + plan["run_id"] + r"-[1-9][0-9]*", artifact["name"])
+            or origin["head_sha"] != source or run["id"] != origin["id"] or run["head_sha"] != source
+            or run["head_repository"]["full_name"] != repository or run["head_branch"] != "master"
+            or run["event"] not in ("workflow_run", "workflow_dispatch") or run["status"] != "completed"
+            or run["path"] != ".github/workflows/release.yml"):
+        raise ValueError("Not a protected OneTagger artifact for this release Build")
+    return run["id"]
+
+
 def release_body(plan, repository):
     base = f"https://github.com/{repository}/releases/download/{plan['tag']}/"
     macos_help = f"https://github.com/{repository}/blob/{plan['tag']}/README.md#first-launch-on-macos"
@@ -190,18 +219,20 @@ def release_body(plan, repository):
             "\n".join(rows) + "\n\nWindows packages are unsigned. "
             "Linux packages require compatible glibc, ALSA and WebKitGTK 4.1 runtimes.\n\n"
             "### First launch on macOS\n\n"
-            "The desktop app uses ad-hoc signing and ships without Apple notarization. "
-            "The signing manifest for your architecture lists the app's CDHash and the SHA-256 of its signed executable. "
-            "After verifying the ZIP, try opening OneTagger. If macOS reports that the developer cannot be verified, "
-            "dismiss the alert and choose **System Settings → Privacy & Security → Open Anyway**, then confirm **Open**. "
+            "The application and CLI use Developer ID signatures and have passed Apple notarization. "
+            "The app includes its stapled ticket. The standalone CLI may need an internet connection on first use. "
+            "Check your ZIP against the matching SHA-256 file. The manifest records both CDHashes and Apple's result. "
             f"[First-launch instructions]({macos_help})\n\n"
             f"Source: [{plan['source']}](https://github.com/{repository}/commit/{plan['source']})\n\n"
             f"Validated build: https://github.com/{repository}/actions/runs/{plan['run_id']}\n")
 
 
-def publish_release(api, plan, directory, repository, branch, publish=False):
+def publish_release(api, plan, directory, repository, branch, publish=False, *, notarized=None):
     # Artifact contents are data only. Never execute scripts from a downloaded artifact.
-    assets = verify_artifacts(directory, plan["version"], plan["source"], repository, plan["run_id"])
+    if notarized is None:
+        raise ValueError("Publication and drafts require both notarized macOS pairs")
+    assets = verify_artifacts(directory, plan["version"], plan["source"], repository, plan["run_id"],
+                              notarized=notarized)
     fresh, _ = plan_release(api, plan["run_id"], repository, branch)
     if fresh is None:
         return "Release is already published."
@@ -255,8 +286,9 @@ def summary(message):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("plan", "publish"))
+    parser.add_argument("command", choices=("plan", "signing-source", "publish"))
     parser.add_argument("--assets", type=Path, default=Path("release-artifacts"))
+    parser.add_argument("--notarized", type=Path)
     args = parser.parse_args()
     repo = os.environ["GITHUB_REPOSITORY"]
     branch = os.environ["RELEASE_DEFAULT_BRANCH"]
@@ -265,7 +297,7 @@ def main():
     api = GitHub(repo)
     run_id = os.environ.get("BUILD_RUN_ID", "").strip()
     automatic = args.command == "plan" and os.environ.get("AUTOMATIC_RELEASE") == "true"
-    if args.command == "publish" and not run_id:
+    if args.command != "plan" and not run_id:
         raise ValueError("Publication requires the Build run selected by the release plan")
     if automatic and not run_id:
         raise ValueError("An automatic release requires its triggering Build run ID")
@@ -280,8 +312,18 @@ def main():
     elif plan:
         if plan["source"] != os.environ["EXPECTED_SOURCE"] or plan["version"] != os.environ["EXPECTED_VERSION"]:
             raise ValueError("Source or version changed between release jobs")
+        if args.command == "signing-source":
+            if plan["artifact_ids"] != os.environ["EXPECTED_ARTIFACT_IDS"]:
+                raise ValueError("Build artifacts changed before signing")
+            prior = signing_source(api, plan, repo, os.environ.get("SIGNED_ARTIFACT_ID", ""))
+            if prior is not None:
+                with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+                    output.write(f"prior_run={prior}\n")
+            return
         summary(publish_release(api, plan, args.assets, repo, branch,
-                                publish=os.environ.get("PUBLISH_RELEASE") == "true"))
+                                publish=os.environ.get("PUBLISH_RELEASE") == "true", notarized=args.notarized))
+    elif args.command == "signing-source":
+        raise ValueError("No current release to sign")
     else:
         summary(reason)
 
