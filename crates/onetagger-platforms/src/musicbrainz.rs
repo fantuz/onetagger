@@ -23,6 +23,12 @@ fn client_builder() -> reqwest::blocking::ClientBuilder {
     Client::builder().user_agent(format!("OneTagger/{} (+https://github.com/fantuz/onetagger)", onetagger_shared::VERSION))
 }
 
+impl Default for MusicBrainz {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl MusicBrainz {
     pub fn new() -> MusicBrainz {
         MusicBrainz {
@@ -47,7 +53,7 @@ impl MusicBrainz {
         debug!("MusicBrainz GET: {} {:?}", path, new_query);
         PACER.wait_scaled(Duration::from_secs(1), slowdown);
         COOLDOWN.check()?;
-        let response = client.get(&format!("https://musicbrainz.org/ws/2{}", path))
+        let response = client.get(format!("https://musicbrainz.org/ws/2{}", path))
             .query(&new_query)
             .send()?;
         COOLDOWN.check_response(&response, Duration::from_secs(15))?;
@@ -137,14 +143,13 @@ impl AutotaggerSource for MusicBrainz {
         match self.search(&query) {
             Ok(results) => {
                 let tracks: Vec<Track> = results.recordings.into_iter().map(|r| r.into()).collect();
-                return Ok(MatchingUtils::match_track(&info, &tracks, &config, true));
+                Ok(MatchingUtils::match_track(info, &tracks, config, true))
             }
             Err(e) => {
                 error!("MusicBrainz search failed. Query: {}. {}", query, e);
-                return Err(e);
+                Err(e)
             }
         }
-
     }
 
     fn extend_track(&mut self, track: &mut Track, _config: &TaggerConfig) -> Result<(), Error> {
@@ -181,30 +186,31 @@ pub struct Recording {
     pub isrcs: Option<Vec<String>>
 }
 
-impl Into<Track> for Recording {
-    fn into(self) -> Track {
+impl From<Recording> for Track {
+    fn from(recording: Recording) -> Self {
         // Find release with priority to not use compilations
-        let release = self.releases.as_ref().and_then(|releases| {
+        let release = recording.releases.as_ref().and_then(|releases| {
             releases.iter().find(|r| !r.release_group.secondary_types.iter().flatten()
                 .any(|kind| kind.eq_ignore_ascii_case("compilation"))).or_else(|| releases.first())
         });
 
+        let date = recording.first_release_date.as_deref();
         Track {
             platform: "musicbrainz".to_string(),
-            title: self.title,
+            title: recording.title,
             version: None,
-            artists: self.artist_credit.unwrap_or(Vec::new()).into_iter().map(|a| a.name).collect(),
+            artists: recording.artist_credit.unwrap_or_default().into_iter().map(|a| a.name).collect(),
             album_artists: release
-                .map(|r| r.artist_credit.as_ref().map(|a| a.into_iter().map(|artist| artist.name.to_string()).collect()))
-                .flatten().unwrap_or(vec![]),
+                .and_then(|r| r.artist_credit.as_deref())
+                .unwrap_or_default().iter().map(|artist| artist.name.clone()).collect(),
             album: release.map(|a| a.title.to_string()),
-            url: format!("https://musicbrainz.org/recording/{}", self.id),
-            track_id: Some(self.id),
+            url: format!("https://musicbrainz.org/recording/{}", recording.id),
+            track_id: Some(recording.id),
             release_id: release.map(|r| r.id.to_string()),
-            duration: self.length.map(|l| Duration::from_millis(l)).unwrap_or(Duration::ZERO).into(),
-            release_year: self.first_release_date.clone().map(|d| (d.len() >= 4).then(|| d[0..4].parse().ok()).flatten()).flatten(),
-            release_date: self.first_release_date.map(|d| NaiveDate::parse_from_str(&d, "%Y-%m-%d").ok()).flatten(),
-            isrc: self.isrcs.map(|v| v.first().map(String::from)).flatten(),
+            duration: recording.length.map(Duration::from_millis).unwrap_or_default(),
+            release_year: date.and_then(|d| d.get(..4)?.parse().ok()),
+            release_date: date.and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()),
+            isrc: recording.isrcs.and_then(|ids| ids.into_iter().next()),
             ..Default::default()
         }
     }
@@ -350,6 +356,31 @@ impl AutotaggerSourceBuilder for MusicBrainzBuilder {
 
 /// Test if API works properly
 mod tests {
+    #[test]
+    fn recording_dates_keep_available_precision_without_slicing_unicode() {
+        use super::*;
+        use serde_json::json;
+
+        let leap_day = NaiveDate::from_ymd_opt(2024, 2, 29);
+        for (date, year, full_date) in [
+            ("2024-02-29", Some(2024), leap_day),
+            ("2024-02", Some(2024), None),
+            ("2024", Some(2024), None),
+            ("20", None, None),
+            ("20€", None, None),
+        ] {
+            let recording: Recording = serde_json::from_value(json!({
+                "id": "song", "title": "Song", "first-release-date": date,
+                "length": 1234, "isrcs": ["first", "second"]
+            })).unwrap();
+            let track: Track = recording.into();
+            assert_eq!(track.release_year, year);
+            assert_eq!(track.release_date, full_date);
+            assert_eq!(track.duration, Duration::from_millis(1234));
+            assert_eq!(track.isrc.as_deref(), Some("first"));
+        }
+    }
+
     #[test]
     fn selected_release_reuse_keeps_per_track_numbers_and_rejects_wrong_editions() {
         use super::*;
