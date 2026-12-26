@@ -44,6 +44,17 @@ work and waits for already-running provider calls to return. The existing checks
 before extension/tag writing remain in place. This change cannot interrupt a
 blocking HTTP request; the provider's existing timeouts still determine that wait.
 
+## Incomplete search results
+
+Juno Download skips listings that lack the date and genre fields or a usable
+release ID. The parser reads the numeric ID and optional numeric suffix from
+the end of the link path, ignoring query parameters and fragments. A missing
+track duration leaves the track available for matching.
+
+MusicBrainz keeps a usable four-digit release year when the full date is
+missing or malformed. A malformed date leaves the other recording details
+available for matching.
+
 ## Measure provider pace
 
 Open **Provider pace** from the speedometer beside the elapsed time. The estimate
