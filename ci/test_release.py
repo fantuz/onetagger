@@ -145,10 +145,19 @@ def make_notarized(root, signed):
         identity.update(signature="developer-id", team_id="A012345678")
         cli = dict(identity, identifier=identity["identifier"] + ".cli",
                    executable_sha256=hashlib.sha256(binary).hexdigest())
+        image = folder / f"OneTagger-{platform}.dmg"
+        image.write_bytes(b"synthetic disk image: " + binary)
+        image_info = {
+            "identity": {"identifier": identity["identifier"] + ".dmg", "signature": "developer-id",
+                         "team_id": identity["team_id"], "cdhash": "b" * 40},
+            "notarization": {"status": "Accepted", "id": str(uuid4()), "stapled": image.name},
+            "sha256": tools.sha256(image), "app_zip_sha256": tools.sha256(image.with_suffix(".zip")),
+        }
         identity.update(cli=cli, source_manifest_sha256=tools.sha256(manifest),
+                        disk_image=image_info,
                         notarization={"status": "Accepted", "id": str(uuid4()), "stapled": "OneTagger.app"})
         (folder / f"SHA256SUMS-{platform}.txt").write_text(
-            "".join(f"{tools.sha256(folder / name)}  {name}\n" for name in sorted(tools.PACKAGES[platform])))
+            "".join(f"{tools.sha256(folder / name)}  {name}\n" for name in sorted(tools.RELEASE_PACKAGES[platform])))
         tools.write_manifest(folder, VERSION, SOURCE, REPO, RUN, platform, identity, original_manifest=manifest)
 
 
@@ -165,6 +174,7 @@ class VersionTests(unittest.TestCase):
         prefix = f"https://github.com/{REPO}/releases/download/v{VERSION}/"
         filenames = re.findall(r"\(" + re.escape(prefix) + r"([^()]+)\)", body)
         expected = {name for names in tools.PACKAGES.values() for name in names}
+        expected.update({"OneTagger-macos-intel.dmg", "OneTagger-macos-arm64.dmg"})
         expected.update(f"SHA256SUMS-{platform}.txt" for platform in tools.PACKAGES)
         expected.update(f"release-manifest-{platform}.json" for platform in tools.MACOS_ARCHES)
         self.assertCountEqual(filenames, expected)
@@ -398,7 +408,7 @@ class ArtifactAndPublicationTests(unittest.TestCase):
         return release.publish_release(self.api, self.plan, self.root, REPO, "master", publish,
                                        notarized=self.signed)
 
-    def test_publication_requires_two_accepted_submissions_bound_to_the_build(self):
+    def test_publication_requires_accepted_submissions_bound_to_the_build(self):
         with self.assertRaises(ValueError):
             release.publish_release(self.api, self.plan, self.root, REPO, "master", True)
         path = self.signed / "onetagger-macos-intel/release-manifest-macos-intel.json"
@@ -425,10 +435,42 @@ class ArtifactAndPublicationTests(unittest.TestCase):
             self.publish(True)
         self.assertFalse(self.api.writes)
 
+    def test_disk_image_identity_ticket_and_zip_binding_are_required_before_any_upload(self):
+        path = self.signed / "onetagger-macos-intel/release-manifest-macos-intel.json"
+        other = self.signed / "onetagger-macos-arm64/release-manifest-macos-arm64.json"
+        original = json.loads(path.read_text())
+        app_id = original["macos_signing"]["notarization"]["id"]
+        arm_id = json.loads(other.read_text())["macos_signing"]["disk_image"]["notarization"]["id"]
+        for key, field, value in (
+            ("notarization", "status", "In Progress"), ("notarization", "stapled", "OneTagger.app"),
+            ("notarization", "id", app_id), ("notarization", "id", arm_id),
+            ("identity", "team_id", "B012345678"), ("identity", "signature", "adhoc"),
+            ("identity", "identifier", "different.dmg"), ("identity", "cdhash", "0"),
+            ("identity", "cdhash", 10 ** 39),
+            (None, "sha256", "0" * 64), (None, "app_zip_sha256", "0" * 64),
+        ):
+            changed = copy.deepcopy(original)
+            image = changed["macos_signing"]["disk_image"]
+            (image[key] if key else image)[field] = value
+            path.write_text(json.dumps(changed))
+            with self.subTest(key=key, field=field, value=value), self.assertRaises(ValueError):
+                self.publish(True)
+        self.assertFalse(self.api.writes)
+
+    def test_changed_or_missing_disk_image_blocks_publication(self):
+        image = self.signed / "onetagger-macos-arm64/OneTagger-macos-arm64.dmg"
+        image.write_bytes(b"modified")
+        with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+            self.publish(True)
+        image.unlink()
+        with self.assertRaisesRegex(ValueError, "missing files"):
+            self.publish(True)
+        self.assertFalse(self.api.writes)
+
     def test_publisher_uses_only_qualified_macos_assets(self):
         assets = tools.verify_artifacts(self.root, VERSION, SOURCE, REPO, RUN, notarized=self.signed)
-        self.assertEqual(len(assets), 17)
-        self.assertEqual(len([p for p in assets if p.is_relative_to(self.signed)]), 8)
+        self.assertEqual(len(assets), 19)
+        self.assertEqual(len([p for p in assets if p.is_relative_to(self.signed)]), 10)
         for path in assets:
             self.assertEqual(path.is_relative_to(self.signed), "macos-" in path.name)
 
@@ -514,7 +556,7 @@ class ArtifactAndPublicationTests(unittest.TestCase):
     def test_default_manual_mode_leaves_complete_draft(self):
         self.assertIn("Prepared draft", self.publish())
         self.assertTrue(self.api.release["draft"])
-        self.assertEqual(len(self.api.assets), 17)
+        self.assertEqual(len(self.api.assets), 19)
         self.assertIn("## Downloads", self.api.release["body"])
         self.assertFalse(any(w[0] == "PATCH" for w in self.api.writes))
 
@@ -522,7 +564,7 @@ class ArtifactAndPublicationTests(unittest.TestCase):
         self.publish(True)
         self.assertFalse(self.api.release["draft"])
         self.assertEqual(self.api.writes[-1], ("PATCH", "releases/7", {"draft": False, "make_latest": "true"}))
-        self.assertEqual(len(self.api.assets), 17)
+        self.assertEqual(len(self.api.assets), 19)
 
     def test_interrupted_upload_resumes_without_replacing_assets(self):
         self.api.fail_upload_after = 2
@@ -531,7 +573,7 @@ class ArtifactAndPublicationTests(unittest.TestCase):
         self.assertTrue(self.api.release["draft"])
         self.api.fail_upload_after = None
         self.publish(True)
-        self.assertEqual(len([w for w in self.api.writes if w[0] == "UPLOAD"]), 17)
+        self.assertEqual(len([w for w in self.api.writes if w[0] == "UPLOAD"]), 19)
         self.assertFalse(self.api.release["draft"])
 
     def test_changed_draft_asset_is_never_overwritten(self):

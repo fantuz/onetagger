@@ -11,7 +11,7 @@ import urllib.error
 import urllib.request
 from urllib.parse import quote, urlencode
 
-from release_tools import PACKAGES, checked_version, release_notes, sha256, verify_artifacts, version_key
+from release_tools import PACKAGES, RELEASE_PACKAGES, checked_version, release_notes, sha256, verify_artifacts, version_key
 
 
 class StaleBuild(ValueError):
@@ -208,7 +208,7 @@ def release_body(plan, repository):
     base = f"https://github.com/{repository}/releases/download/{plan['tag']}/"
     macos_help = f"https://github.com/{repository}/blob/{plan['tag']}/README.md#first-launch-on-macos"
     rows = []
-    for platform, packages in PACKAGES.items():
+    for platform, packages in RELEASE_PACKAGES.items():
         links = " · ".join(f"[{name}]({base}{name})" for name in sorted(packages))
         verification = f"[SHA-256]({base}SHA256SUMS-{platform}.txt)"
         if platform.startswith("macos-"):
@@ -219,9 +219,11 @@ def release_body(plan, repository):
             "\n".join(rows) + "\n\nWindows packages are unsigned. "
             "Linux packages require compatible glibc, ALSA and WebKitGTK 4.1 runtimes.\n\n"
             "### First launch on macOS\n\n"
-            "The application and CLI use Developer ID signatures and have passed Apple notarization. "
-            "The app includes its stapled ticket. The standalone CLI may need an internet connection on first use. "
-            "Check your ZIP against the matching SHA-256 file. The manifest records both CDHashes and Apple's result. "
+            "Check the matching SHA-256 file, open the DMG and drag OneTagger.app to Applications. "
+            "The application ZIP contains the same app. The app, CLI and DMG use Developer ID signatures "
+            "and have passed Apple notarization. Both the app and DMG carry stapled tickets. "
+            "The standalone CLI may need an internet connection on first use. "
+            "The manifest records CDHashes and Apple's results. "
             f"[First-launch instructions]({macos_help})\n\n"
             f"Source: [{plan['source']}](https://github.com/{repository}/commit/{plan['source']})\n\n"
             f"Validated build: https://github.com/{repository}/actions/runs/{plan['run_id']}\n")

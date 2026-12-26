@@ -36,7 +36,8 @@ curl --fail --silent --show-error --max-time 45 --retry 2 \
 (cd "$private" && echo 'f16cd3c54c7f83cea4bf1a3e6a0819c8aaa8e4a1528fd144715f350643d2df3a  issuer.cer' | shasum -a 256 -c -)
 password=$(openssl rand -hex 32)
 security create-keychain -p "$password" "$APPLE_KEYCHAIN"
-security set-keychain-settings -lut 8000 "$APPLE_KEYCHAIN"
+# Four sequential Apple submissions can take up to 45 minutes each.
+security set-keychain-settings -lut 13200 "$APPLE_KEYCHAIN"
 security unlock-keychain -p "$password" "$APPLE_KEYCHAIN"
 security import "$private/issuer.cer" -k "$APPLE_KEYCHAIN"
 security import "$private/identity.p12" -P "$p12_password" -k "$APPLE_KEYCHAIN" -T /usr/bin/codesign

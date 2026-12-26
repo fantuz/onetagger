@@ -1,11 +1,12 @@
 use std::collections::HashMap;
 use anyhow::Error;
-use lofty::config::WriteOptions;
-use lofty::file::{AudioFile, TaggedFileExt};
-use lofty::picture::{MimeType, PictureType};
+use lofty::config::{ParseOptions, WriteOptions};
+use lofty::file::{AudioFile, FileType};
+use lofty::ogg::{tag::VorbisComments, OggPictureStorage, OpusFile, SpeexFile, VorbisFile};
+use lofty::picture::{MimeType, PictureInformation, PictureType};
+use lofty::probe::Probe;
+use lofty::tag::TagExt;
 use std::path::Path;
-use lofty::tag::TagType;
-use lofty::ogg::{VorbisComments, OggPictureStorage};
 
 use crate::{Lyrics, Picture};
 use crate::{Field, TagDate, CoverType, TagImpl};
@@ -42,13 +43,19 @@ pub struct VorbisTag {
 impl VorbisTag {
     /// Load from path
     pub fn load_file(path: impl AsRef<Path>) -> Result<VorbisTag, Error> {
-        let file = lofty::read_from_path(path)?;
-        let tag = file.tag(TagType::VorbisComments).ok_or(anyhow!("Missing vorbis tag"))?;
-        let vorbis: VorbisComments = tag.to_owned().into();
-        Ok(VorbisTag {
-            tag: vorbis,
-            separator: None
-        })
+        // Ogg extensions can identify more than one codec. Keep the native
+        // comments intact: generic Tag conversion can remap ratings and keys.
+        let probe = Probe::open(path)?.guess_file_type()?;
+        let codec = probe.file_type();
+        let mut reader = probe.into_inner();
+        let options = ParseOptions::default();
+        let tag = match codec {
+            Some(FileType::Vorbis) => VorbisFile::read_from(&mut reader, options)?.remove_vorbis_comments(),
+            Some(FileType::Opus) => OpusFile::read_from(&mut reader, options)?.remove_vorbis_comments(),
+            Some(FileType::Speex) => SpeexFile::read_from(&mut reader, options)?.remove_vorbis_comments(),
+            _ => return Err(anyhow!("Expected Ogg Vorbis, Opus or Speex")),
+        };
+        Ok(VorbisTag { tag, separator: None })
     }
 
     /// Set date in vorbis to tag
@@ -72,11 +79,13 @@ impl VorbisTag {
 impl TagImpl for VorbisTag {
     fn save_file(&mut self, path: &Path) -> Result<(), Error> {
         crate::file_ops::atomic_update(path, |staged| {
-        let mut file = lofty::read_from_path(staged)?;
-        file.remove(TagType::VorbisComments);
-        file.insert_tag(self.tag.clone().into());
-        file.save_to_path(staged, WriteOptions::default())?;
-        Ok(())
+            // TagExt also accepts FLAC. Keep the staged Ogg parse check in
+            // case the destination changed since the editor opened it.
+            Self::load_file(staged)?;
+            // Lofty 0.25 aligns even tiny padded comments to an entire Ogg
+            // page. Retain the unpadded packets written by 0.22.
+            self.tag.save_to_path(staged, WriteOptions::default().preferred_padding(0))?;
+            Ok(())
         })
     }
 
@@ -147,23 +156,30 @@ impl TagImpl for VorbisTag {
     }
 
     fn set_art(&mut self, kind: CoverType, mime: &str, description: Option<&str>, data: Vec<u8>) {
-        self.tag.remove_picture_type(self.picture_type(&kind));
-        match self.tag.insert_picture(
-            lofty::picture::Picture::new_unchecked(
-                self.picture_type(&kind),
-                Some(MimeType::from_str(&mime.trim().to_lowercase())),
-                description.map(String::from),
-                data
-            ),
-            None
-        ) {
-            Ok(_) => {},
-            Err(e) => error!("Error adding picture to Vorbis tag: {e}"),
+        let kind = self.picture_type(&kind);
+        let mut picture = lofty::picture::Picture::unchecked(data)
+            .pic_type(kind)
+            .mime_type(MimeType::from_str(mime.trim()));
+        if let Some(description) = description {
+            picture = picture.description(description.to_owned());
+        }
+        let picture = picture.build();
+        // Check the replacement before removing the previous cover.
+        let info = match PictureInformation::from_picture(&picture) {
+            Ok(info) => info,
+            Err(e) => {
+                error!("Error reading picture for Vorbis tag: {e}");
+                return;
+            }
+        };
+        self.tag.remove_picture_type(kind);
+        if let Err(e) = self.tag.insert_picture(picture, Some(info)) {
+            error!("Error adding picture to Vorbis tag: {e}");
         }
     }
 
     fn has_art(&self) -> bool {
-        self.tag.pictures().is_empty()
+        !self.tag.pictures().is_empty()
     }
 
     fn get_art(&self) -> Vec<Picture> {
@@ -252,6 +268,61 @@ impl TagImpl for VorbisTag {
     fn get_separator(&self) -> Option<String> {
         self.separator.clone()
     }
+}
 
-    
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::Engine;
+
+    #[test]
+    fn native_ogg_comments_and_art_survive_repeated_edits() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../onetagger-player/test-fixtures");
+        let dir = tempfile::tempdir().unwrap();
+        // A one-pixel PNG, independent of any library or artwork provider.
+        let pixel = base64::engine::general_purpose::STANDARD
+            .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+            .unwrap();
+        for (source, name) in [("tone.ogg", "test.ogg"), ("tone.opus", "test.oga"), ("tone.spx", "test.spx")] {
+            let path = dir.path().join(name);
+            let original_size = std::fs::copy(fixtures.join(source), &path).unwrap();
+            let mut tag = VorbisTag::load_file(&path).unwrap();
+            assert!(!tag.has_art(), "{name}");
+            tag.set_rating(4, true);
+            tag.set_raw("CUSTOM DJ FIELD", vec!["first".into(), "second".into()], true);
+            tag.set_art(CoverType::CoverFront, "image/png", Some("Front"), pixel.clone());
+            tag.save_file(&path).unwrap();
+            assert!(path.metadata().unwrap().len() < original_size + 4096, "unexpected padding in {name}");
+
+            let mut tag = VorbisTag::load_file(&path).unwrap();
+            assert!(tag.has_art(), "{name}");
+            tag.set_art(CoverType::CoverFront, "image/png", None, vec![]);
+            assert_eq!(tag.get_art(), vec![Picture {
+                kind: CoverType::CoverFront, mime: "image/png".into(),
+                description: "Front".into(), data: pixel.clone(),
+            }], "{name}");
+            tag.remove_art(CoverType::CoverFront);
+            tag.set_field(Field::Title, vec!["Updated".into()], true);
+            tag.save_file(&path).unwrap();
+
+            let tag = VorbisTag::load_file(&path).unwrap();
+            assert!(!tag.has_art(), "{name}");
+            assert_eq!(tag.get_field(Field::Title).unwrap(), ["Updated"], "{name}");
+            assert_eq!(tag.get_rating(), Some(4), "{name}");
+            assert_eq!(tag.get_raw("RATING WMP").unwrap(), ["192"], "{name}");
+            assert_eq!(tag.get_raw("CUSTOM DJ FIELD").unwrap(), ["first", "second"], "{name}");
+        }
+    }
+
+    #[test]
+    fn ogg_save_refuses_a_replaced_non_ogg_file() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../onetagger-player/test-fixtures");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("changed.ogg");
+        let mut tag = VorbisTag::load_file(fixtures.join("tone.ogg")).unwrap();
+        let original = std::fs::read(fixtures.join("tone.flac")).unwrap();
+        std::fs::write(&path, &original).unwrap();
+        assert!(tag.save_file(&path).is_err());
+        assert!(std::fs::read(&path).unwrap() == original);
+    }
 }

@@ -53,7 +53,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: '10.11.0'
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           cache: pnpm
@@ -329,15 +329,15 @@ jobs:
           mkdir -p dist
           bash ci/sign_macos_app.sh target/release/bundle/osx/OneTagger.app "dist/OneTagger-$PLATFORM.zip" "$RUNNER_TEMP/onetagger-signing.json"
           zip -j "dist/OneTagger-$PLATFORM-cli.zip" target/release/onetagger-cli
-      - name: Open the relocated app and exercise the packaged CLI
+      - name: Rehearse the disk image, open the relocated app and test the CLI
         if: runner.os == 'macOS'
-        timeout-minutes: 5
+        timeout-minutes: 10
         env:
           MAC_ARCH: ${{ matrix.arch }}
           PLATFORM: ${{ matrix.artifact }}
         run: |
           python ci/smoke_macos_package.py --app-archive "dist/OneTagger-$PLATFORM.zip" \
-            --cli-archive "dist/OneTagger-$PLATFORM-cli.zip" --arch "$MAC_ARCH"
+            --cli-archive "dist/OneTagger-$PLATFORM-cli.zip" --arch "$MAC_ARCH" --rehearse-dmg
       - name: Verify the published Homebrew source pin
         if: matrix.artifact == 'macos-arm64' && needs.frontend.outputs.test-homebrew == 'true'
         env:

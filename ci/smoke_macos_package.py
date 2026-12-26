@@ -80,23 +80,26 @@ def main():
     cli.add_argument("--cli-archive", type=Path, help="Packaged CLI ZIP")
     parser.add_argument("--arch", choices=("arm64", "x86_64"), required=True)
     parser.add_argument("--version", default=(CI.parent / "VERSION").read_text().strip())
-    parser.add_argument("--signed-manifest", type=Path, help="Require the notarized release app and CLI")
+    image = parser.add_mutually_exclusive_group()
+    image.add_argument("--signed-manifest", type=Path, help="Require the notarized release app, CLI and disk image")
+    image.add_argument("--rehearse-dmg", action="store_true", help="Test a temporary Build image without credentials")
     args = parser.parse_args()
     if bool(args.app_archive) != bool(args.cli_archive):
         parser.error("Supply either both release archives or both installed paths")
     signing = None
+    if (args.signed_manifest or args.rehearse_dmg) and not args.app_archive:
+        parser.error("Disk image qualification requires the exact two ZIPs")
     if args.signed_manifest:
-        if not args.app_archive:
-            parser.error("Signed release qualification requires the exact two ZIPs")
-        from release_tools import sha256
+        from release_tools import SIGNED_SCHEMA, sha256
+        dmg = args.app_archive.with_suffix(".dmg")
         receipt = json.loads(args.signed_manifest.read_text(encoding="utf-8"))
         signing = receipt["macos_signing"]
-        if (receipt["schema"] != 3 or receipt["version"] != args.version
+        if (receipt["schema"] != SIGNED_SCHEMA or receipt["version"] != args.version
                 or signing["signature"] != "developer-id" or signing["notarization"]["status"] != "Accepted"
                 or signing["notarization"]["stapled"] != "OneTagger.app"
                 or any(sha256(path) != receipt["sha256"][path.name]
-                       for path in (args.app_archive, args.cli_archive))):
-            parser.error("Expected validated notarized release ZIPs")
+                       for path in (args.app_archive, args.cli_archive, dmg))):
+            parser.error("Expected validated notarized release ZIPs and disk image")
     if sys.platform != "darwin" or platform.machine() != args.arch:
         parser.error(f"Run from a native {args.arch} macOS GUI session")
 
@@ -109,6 +112,12 @@ def main():
             for directory in (unpacked, installed.parent, cli_dir):
                 directory.mkdir()
             subprocess.run(["ditto", "-x", "-k", args.app_archive, unpacked], check=True)
+            if args.signed_manifest or args.rehearse_dmg:
+                from macos_dmg import APP, create_image, verify_image
+                if args.rehearse_dmg:
+                    dmg = scratch / "OneTagger.dmg"
+                    create_image(unpacked / APP, dmg)
+                verify_image(dmg, unpacked / APP, app_zip=args.app_archive, signing=signing)
             subprocess.run(["ditto", unpacked / "OneTagger.app", installed], check=True)
             subprocess.run(["ditto", "-x", "-k", args.cli_archive, cli_dir], check=True)
             check_installed(installed, cli_dir / "onetagger-cli", args.arch, args.version, scratch, signing)

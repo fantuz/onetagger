@@ -97,7 +97,7 @@ class Backend:
         elif request.url.startswith(self.base_url + "/audio?"):
             self.audio_requests.append(request.url)
             query = parse_qs(urlsplit(request.url).query)
-            if query == {"id": ["fixture-media"]}:
+            if query in ({"id": ["fixture-media"]}, {"id": ["fixture-media"], "transcode": ["true"]}):
                 route.fulfill(content_type="audio/wav", body=(ROOT / "crates/onetagger-player/test-fixtures/tone.wav").read_bytes())
             else: route.fulfill(status=404, body="Invalid synthetic media ID")
         elif request.url.startswith(self.base_url + "/"):
@@ -580,6 +580,43 @@ class BrowserTests(unittest.TestCase):
             self.assertTrue(all(parse_qs(urlsplit(url).query) == {'id': ['fixture-media']} for url in backend.audio_requests))
             self.assertTrue(any(command['action']=='playerLoad' and command.get('clientSide') for command in backend.commands))
             self.assertFalse(any(command['action']=='playerPlay' for command in backend.commands))
+
+    def test_repeated_browser_play_preserves_the_inflight_wav_fallback(self):
+        # Hold the original play promise until a second user click, then simulate
+        # this browser not decoding the original. The generated WAV is played
+        # through the real HTML audio element and synthetic HTTP route.
+        probe = """(() => {
+            const play = HTMLMediaElement.prototype.play;
+            window.originalPlays = 0;
+            window.wavPlays = 0;
+            HTMLMediaElement.prototype.play = function(...args) {
+                if (new URL(this.src).searchParams.get('transcode') === 'true') {
+                    return play.apply(this, args).then(() => { window.wavPlays++; });
+                }
+                window.originalPlays++;
+                return new Promise((_, reject) => {
+                    window.rejectOriginal = () => {
+                        Object.defineProperty(this, 'error', {configurable: true, value: {code: 4}});
+                        reject(new DOMException('Synthetic original codec failure', 'NotSupportedError'));
+                    };
+                });
+            };
+        })();"""
+        with self.session(client_audio=True, init_script=probe) as (page, backend):
+            backend.quick_tracks = [quick_file()]
+            page.get_by_test_id('nav-quicktag').click()
+            page.get_by_test_id('quicktag-row').get_by_text('Track 00000', exact=True).click()
+            play = page.get_by_role('button', name='Play', exact=True)
+            play.click()
+            page.wait_for_function('window.originalPlays === 1')
+            play.click()
+            page.evaluate('window.rejectOriginal()')
+            page.wait_for_function('window.wavPlays === 1')
+            self.assertEqual(page.evaluate('window.originalPlays'), 1)
+            self.assertTrue(backend.audio_requests)
+            self.assertTrue(all(parse_qs(urlsplit(url).query) ==
+                {"id": ["fixture-media"], "transcode": ["true"]} for url in backend.audio_requests))
+            self.assertFalse(any(command['action'] == 'playerPlay' for command in backend.commands))
 
     def test_auto_next_starts_the_next_track_with_continue_playback_disabled(self):
         with self.session(autoplay=True) as (page, backend):
