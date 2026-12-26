@@ -201,7 +201,7 @@ jobs:
           # Include the virtual workspace manifest and runner image even in
           # fallback keys. The action also hashes rustc, CARGO/RUST env vars,
           # member manifests and dependency versions; no per-commit suffix.
-          shared-key: ${{ matrix.os }}-${{ matrix.artifact }}-${{ matrix.minimum && format('min{0}-', matrix.minimum) || '' }}${{ hashFiles('Cargo.toml', '.cargo/config.toml', 'rust-toolchain.toml') }}
+          shared-key: ${{ matrix.os }}-${{ matrix.artifact }}-${{ matrix.minimum && format('min{0}-', matrix.minimum) || '' }}${{ hashFiles('Cargo.toml', '.cargo/config.toml', 'ci/windows-msvc.cmake', 'rust-toolchain.toml') }}
           cache-bin: 'false'
           cache-workspace-crates: 'false'
           cache-on-failure: 'true'
@@ -296,7 +296,7 @@ jobs:
           if-no-files-found: warn
       - name: Verify Windows executables can use the static MSVC runtime
         if: runner.os == 'Windows'
-        run: python ci/check_windows_imports.py target/release/onetagger.exe target/release/onetagger-cli.exe
+        run: python ci/check_windows_imports.py --opus-build target/release/build target/release/onetagger.exe target/release/onetagger-cli.exe
       - name: Package Windows
         if: runner.os == 'Windows'
         shell: pwsh
