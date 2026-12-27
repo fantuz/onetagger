@@ -93,23 +93,32 @@ Function EnsureWebView2
 	InitPluginsDir
 	SetOutPath "$PLUGINSDIR"
 	File "..\MicrosoftEdgeWebview2Setup.exe"
+	ClearErrors
 	ExecWait '"$PLUGINSDIR\MicrosoftEdgeWebview2Setup.exe" /silent /install' $1
+	${If} ${Errors}
+		SetErrorLevel 1
+		Abort "Could not start Microsoft Edge WebView2 Runtime setup. Check your security software's event log, or install WebView2 from Microsoft and retry."
+	${EndIf}
 	Call ReadWebView2Version
 	${If} $0 == ""
 	${OrIf} $0 == "0.0.0.0"
 		SetErrorLevel 1
-		Abort "Microsoft Edge WebView2 Runtime setup failed. Install the Runtime and try again."
+		Abort "Microsoft Edge WebView2 Runtime was not detected after setup (exit code: $1). Install the Runtime from Microsoft and try again."
 	${EndIf}
 FunctionEnd
 
 Section "One Tagger" OneTagger
 	Call EnsureWebView2
-	; Clean old
-	ExecWait "taskkill /f /im onetagger.exe"
-	; Keep unrelated files in the selected installation directory.
-	; Copy new
+	; Do not close running instances or alter unrelated files in the installation directory.
 	SetOutPath $INSTDIR
+	SetOverwrite try
+	ClearErrors
 	File "..\target\release\onetagger.exe"
+	${If} ${Errors}
+		SetErrorLevel 2
+		Abort "Could not write onetagger.exe. Close OneTagger, check that the installation folder is writable, and run Setup again."
+	${EndIf}
+	SetOverwrite on
 	File "..\assets\icon.ico"
 	; Uninstaller
 	WriteUninstaller "$INSTDIR\Uninstall.exe"

@@ -8,13 +8,13 @@ use std::{
 };
 use symphonia::core::{
     checksum::Crc32,
-    codecs::{CodecType, CODEC_TYPE_MP3},
+    codecs::audio::{AudioCodecId, well_known::CODEC_ID_MP3},
     io::Monitor,
 };
 
 pub(super) fn check_container(
     path: &Path,
-    codec: CodecType,
+    codec: AudioCodecId,
     packets: u64,
     packet_bytes: u64,
 ) -> Result<()> {
@@ -49,7 +49,7 @@ pub(super) fn check_container(
             ensure!(data == Some(packet_bytes), "Incomplete WAV audio data");
             Ok(())
         }
-        _ if codec == CODEC_TYPE_MP3
+        _ if codec == CODEC_ID_MP3
             && !matches!(
                 prefix.get(4..8),
                 Some(b"ftyp" | b"moov" | b"mdat" | b"wide" | b"free" | b"skip")
@@ -229,6 +229,32 @@ mod tests {
     use crate::verify_audio;
 
     #[test]
+    fn rejects_truncated_fixtures_and_ogg_payload_damage() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("test-fixtures");
+        let temporary = tempfile::tempdir().unwrap();
+        for name in ["tone.wav", "tone.aiff", "tone.flac", "tone.mp3", "tone.ogg", "tone.opus",
+            "tone-aac.m4a", "tone-alac.m4a"] {
+            let original = std::fs::read(root.join(name)).unwrap();
+            let test = temporary.path().join(name);
+            // Check an incomplete header as well as a file with usable format
+            // metadata but no complete final packet or trailer.
+            for length in [8, original.len() - 128] {
+                std::fs::write(&test, &original[..length]).unwrap();
+                assert!(verify_audio(&test).is_err(), "{name}: accepted a truncated file ({length} bytes)");
+            }
+        }
+
+        let original = std::fs::read(root.join("tone.opus")).unwrap();
+        let mut damaged = original.clone();
+        let last = damaged.len() - 1;
+        damaged[last] ^= 1;
+        let test = temporary.path().join("tone.opus");
+        std::fs::write(&test, damaged).unwrap();
+        assert!(verify_audio(&test).is_err(), "Opus accepted an Ogg page with a corrupt CRC");
+        assert_eq!(std::fs::read(root.join("tone.opus")).unwrap(), original);
+    }
+
+    #[test]
     fn decodes_the_eight_supported_fixtures_and_reports_only_native_audio_checksums() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("test-fixtures");
         for file in [
@@ -245,6 +271,9 @@ mod tests {
                 verify_audio(&root.join(file)).unwrap_or_else(|error| panic!("{file}: {error}"));
             assert!(report.frames > 0 && report.channels == 2 && report.sample_rate > 0);
             assert_eq!(report.checksum_verified, file == "tone.flac", "{file}");
+            if file == "tone.opus" {
+                assert_eq!(report.frames, 96_000, "{file}: decoder must exclude priming and tail padding");
+            }
             if matches!(
                 file,
                 "tone.wav" | "tone.aiff" | "tone.flac" | "tone-alac.m4a"

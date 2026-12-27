@@ -85,7 +85,7 @@ Keep these values independent of locale:
 
 Only labels describing these values are translated. Display formatting must not
 change parsing or storage. Native file dialogs can follow the operating system's
-language; this PR does not translate CLI help, installers or arbitrary custom
+language; the app catalogs do not translate CLI help, installers or arbitrary custom
 provider descriptions. Common errors have localized explanations; raw technical
 details can remain in their original language.
 
@@ -132,7 +132,9 @@ markup-like characters. It is neither decoded nor treated as sanitized HTML.
   affect provider request parameters or library output.
 
 English is the source catalog. Automated checks cover catalog completeness and
-rendering. Review wording and terminology whenever a catalog changes.
+rendering, not idiomatic wording. In French, use « fournisseur » for a tagging
+provider and « morceau » for a track; in Italian, use « provider » and « brano ».
+Preserve brand names, named placeholders and technical tag identifiers.
 
 ## Verification
 

@@ -37,7 +37,8 @@
                     ></q-checkbox>
                 </div>
                 <PlaylistDropZone 
-                    v-model='qtPlaylist' 
+                    v-model='qtPlaylist'
+                    :can-change="() => $1t.canChangeQuickTagPlaylist()"
                     @update:model-value='loadQTPlaylist' 
                     class='input'   
                     style='margin-bottom: 40px;'                 

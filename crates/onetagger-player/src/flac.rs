@@ -13,5 +13,5 @@ impl FLACSource {
 }
 impl AudioSource for FLACSource {
     fn duration(&self) -> u128 { self.duration }
-    fn get_source(&self) -> Result<Box<dyn Source<Item = i16> + Send>, Error> { crate::file_source(&self.path, self.duration) }
+    fn get_source(&self) -> Result<Box<dyn Source + Send>, Error> { crate::file_source(&self.path, self.duration) }
 }

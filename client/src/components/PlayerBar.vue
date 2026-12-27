@@ -73,6 +73,7 @@
                 <PlaylistDropZone
                     tiny
                     v-model="qtPlaylist"
+                    :can-change="() => $1t.canChangeQuickTagPlaylist()"
                     @update:model-value="loadQTPlaylist(); $1t.quickTagUnfocus()"
                     @click.native='$1t.onQuickTagEvent("generatePlaylist"); $1t.quickTagUnfocus()'                    
                     class="q-mt-sm q-mr-sm"

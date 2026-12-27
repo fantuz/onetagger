@@ -1,7 +1,8 @@
 # Library loading and playback
 
 The browser application and native desktop window use the same library loader,
-save protocol and Rust backend. These changes are included in OneTagger 2.2.0.
+save protocol and Rust backend. The indexing and progressive loading design
+was introduced in OneTagger 2.2.0; this guide also covers later playback fixes.
 
 ## Incremental metadata index
 
@@ -84,7 +85,11 @@ browser playback follows its audio element's time and ended events.
 Waveforms use a constant-memory RMS calculation. Summaries are cached, delivered
 in one response and cancelled when their track is replaced. Playback does not
 wait for a waveform. Tagging format support and browser codec support remain
-distinct from the native decoder formats listed above. [libopus notice](libopus-COPYING.txt)
+distinct from the native decoder formats listed above. Since 2.6.7, native
+WAV and MP4/M4A playback can use timing from the selected audio stream when
+the tag reader cannot supply it. If the default output failed to open,
+deliberately loading another track retries it. That does not add browser
+codec support or change which tags can be saved. [libopus notice](libopus-COPYING.txt)
 
 ## Language loading
 

@@ -614,13 +614,14 @@ class OneTagger {
             const autoPlay = track ? play : this.nextQTPlay;
             if (!track)
                 track = this.quickTag.value.tracks.find(t => t.path == this.nextQTTrack!.path);
+            if (!track) { this.cancelPendingQTTrack(); return; }
 
             // For autoplay
             if (this.player.value.playing)
                 this.player.value.wasPlaying = true;
 
-            this.quickTag.value.track.loadSingle(new QTTrack(JSON.parse(JSON.stringify(track)), this.settings.value.quickTag));
-            this.player.value.loadTrack(track!.path, autoPlay);
+            this.quickTag.value.track.loadSingle(track.cloneForEditing(this.settings.value.quickTag));
+            this.player.value.loadTrack(track.path, autoPlay);
             this.nextQTTrack = undefined; this.nextQTPlay = false;
             return;
         }
@@ -647,7 +648,7 @@ class OneTagger {
     }
 
     addQTTrack(track: QTTrack) {
-        this.quickTag.value.track.addTrack(new QTTrack(JSON.parse(JSON.stringify(track)), this.settings.value.quickTag));
+        this.quickTag.value.track.addTrack(track.cloneForEditing(this.settings.value.quickTag));
     }
 
     /// Add or remove a track to the multitrack
@@ -697,6 +698,15 @@ class OneTagger {
         if (!this.taggerStatus.value.runId || this.taggerStatus.value.done) this.lock.value.locked = false;
     }
 
+    canChangeQuickTagPlaylist() {
+        const quickTag = this.quickTag.value;
+        if (quickTag.saving > 0 || quickTag.track.isChanged()) {
+            this.onError(t('common.unsavedChanges'));
+            return false;
+        }
+        return true;
+    }
+
     loadQuickTag(playlist?: Playlist, limit = true) {
         this.cancelQuickTagLoad();
         if (!playlist && !this.settings.value.path) return;
@@ -704,12 +714,17 @@ class OneTagger {
         const socket = new WebSocket(wsUrl());
         this.librarySocket = socket;
         this.quickTag.value.loading = true;
-        this.quickTag.value.stats = undefined;
-        this.quickTag.value.wasLimited = false;
-        this.quickTag.value.tracks = [];
-        this.quickTag.value.failed = [];
-        this.quickTag.value.track.removeAll();
         this.lock.value.locked = true;
+        let replaced = false;
+        const replaceLibrary = () => {
+            if (replaced) return;
+            replaced = true;
+            this.quickTag.value.stats = undefined;
+            this.quickTag.value.wasLimited = false;
+            this.quickTag.value.tracks = [];
+            this.quickTag.value.failed = [];
+            this.quickTag.value.track.removeAll();
+        };
         let finished = false;
         const finish = (error?: string) => {
             if (socket !== this.librarySocket) return;
@@ -731,6 +746,7 @@ class OneTagger {
                 const response = JSON.parse(event.data);
                 // Accept the original single-response protocol from older servers.
                 if (response.action === 'quickTagLoad') {
+                    replaceLibrary();
                     this.incomingEvent(response);
                     this.quickTag.value.wasLimited = limit && this.quickTag.value.tracks.length + this.quickTag.value.failed.length === 500;
                     finish(); return;
@@ -738,13 +754,16 @@ class OneTagger {
                 if (response.action === 'error') { finish(translateBackendMessage(response)); return; }
                 if (response.requestId !== requestId) return;
                 if (response.action === 'quickTagLoadBatch') {
+                    replaceLibrary();
                     this.quickTag.value.tracks.push(...response.data.files.map((file: QuickTagFile) => new QTTrack(file, this.settings.value.quickTag)));
                     this.quickTag.value.failed.push(...response.data.failed);
                     if (this.quickTag.value.tracks.length) this.lock.value.locked = false;
                 } else if (response.action === 'quickTagLoadDone') {
+                    if (response.status === 'error') { finish(translateBackendMessage(response)); return; }
+                    replaceLibrary();
                     this.quickTag.value.stats = response.stats;
                     this.quickTag.value.wasLimited = response.stats?.limited === true;
-                    finish(response.status === 'error' ? translateBackendMessage(response) : undefined);
+                    finish();
                 }
             } catch (error) { finish(String(error)); }
         };

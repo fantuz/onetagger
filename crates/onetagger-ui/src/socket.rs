@@ -291,9 +291,13 @@ fn quick_tag_save_response(changes: &TagChanges, request_id: Option<String>) -> 
         Err(error) => {
             let detail = format!("{error:#}");
             warn!("QuickTag save failed for {}: {detail}", changes.path.display());
-            localized(json!({"action": if request_id.is_some() { "quickTagSaved" } else { "error" },
-                "status": "error", "requestId": request_id, "path": changes.path, "message": detail}),
-                UiMessage::RequestFailed { detail })
+            let mut response = json!({"action": if request_id.is_some() { "quickTagSaved" } else { "error" },
+                "status": "error", "requestId": request_id, "path": changes.path, "message": detail});
+            if let Some(conflicts) = error.downcast_ref::<onetagger_tag::TagEditConflicts>() {
+                response["reason"] = json!("tagConflict");
+                response["conflicts"] = json!(conflicts.0);
+            }
+            localized(response, UiMessage::RequestFailed { detail })
         },
     }
 }
@@ -521,9 +525,18 @@ async fn handle_message(text: &str, websocket: &mut WebSocket, context: &mut Soc
             let result = blocking(move || {
                 let source = AudioSources::from_path(&path)?;
                 let duration = source.duration() as u64;
-                let tag = Tag::load_file(&path, false)?;
-                let title = tag.tag().get_field(Field::Title).and_then(|values| values.first().cloned());
-                let artists = tag.tag().get_field(Field::Artist).unwrap_or_default();
+                // Metadata is display-only here. A failed tag read must not hide audio
+                // that the selected decoder can play; tag-writing paths remain strict.
+                let (title, artists) = match Tag::load_file(&path, false) {
+                    Ok(tag) => (
+                        tag.tag().get_field(Field::Title).and_then(|values| values.first().cloned()),
+                        tag.tag().get_field(Field::Artist).unwrap_or_default(),
+                    ),
+                    Err(error) => {
+                        debug!("Playback metadata unavailable: {error}");
+                        (None, Vec::new())
+                    }
+                };
                 if let Some(player) = player { player.volume(volume); player.load_file(source)?; }
                 let media_id = client_side.then(|| media.grant(path.clone()));
                 Ok(json!({"action": "playerLoad", "requestId": request_id, "path": path,
@@ -933,6 +946,31 @@ mod save_tests {
         assert_eq!(reply["action"], "quickTagSaved"); assert_eq!(reply["status"], "error");
         assert_eq!(reply["requestId"], "quick-1"); assert_eq!(reply["path"], json!(changes.path));
         assert!(reply["message"].as_str().is_some_and(|message| !message.is_empty()));
+    }
+
+    #[test]
+    fn quicktag_conflict_reply_carries_the_request_and_competing_values() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("track.mp3");
+        std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../onetagger-player/test-fixtures/tone.mp3"), &path).unwrap();
+        let mut external = Tag::load_file(&path, true).unwrap();
+        external.tag_mut().set_rating(5, true);
+        external.tag_mut().save_file(&path).unwrap();
+        let expected = std::fs::read(&path).unwrap();
+        let value = json!({"action": "quickTagSave", "requestId": "stale", "changes": {
+            "path": path, "changes": [{"type": "rating", "value": 4}], "baseline": {"rating": 2},
+            "separators": {"id3": ", ", "vorbis": null, "mp4": ", "}, "id3v24": true}});
+        let Action::QuickTagSave { changes, request_id } = serde_json::from_value(value).unwrap() else { panic!() };
+        let reply = quick_tag_save_response(&changes, request_id);
+        assert_eq!(reply["action"], "quickTagSaved");
+        assert_eq!(reply["status"], "error");
+        assert_eq!(reply["requestId"], "stale");
+        assert_eq!(reply["path"], json!(path));
+        assert_eq!(reply["reason"], "tagConflict");
+        assert_eq!(reply["conflicts"], json!([{"field": "rating", "baseline": 2, "current": 5, "desired": 4}]));
+        assert!(reply.get("file").is_none());
+        assert_eq!(std::fs::read(&path).unwrap(), expected);
     }
 
     #[test]
