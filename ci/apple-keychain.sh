@@ -39,7 +39,6 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 APPLE_CERTIFICATE_P12="$APPLE_CERTIFICATE_P12" APPLE_API_KEY_P8="$APPLE_API_KEY_P8" \
     python3 ci/apple_credentials.py
-printf '%s' "$APPLE_API_KEY_P8" | base64 -D | openssl pkey -check -noout >/dev/null
 
 # Pin the public G2 intermediate. Never alter system trust settings.
 curl --fail --silent --show-error --max-time 45 --retry 2 \
@@ -67,10 +66,9 @@ security find-identity -v -p codesigning "$APPLE_KEYCHAIN" |
     exit 1
 }
 
-# Only the encrypted keychain persists for the submission. Never create a PEM file.
+source ci/store_notary_key.sh
 printf '%s' "$APPLE_API_KEY_P8" | base64 -D |
-    xcrun notarytool store-credentials onetagger-notary --keychain "$APPLE_KEYCHAIN" \
-        --key /dev/stdin --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER"
+    store_notary_key onetagger-notary "$APPLE_KEYCHAIN" "$APPLE_API_KEY_ID" "$APPLE_API_ISSUER"
 unset APPLE_API_KEY_P8 APPLE_API_ISSUER APPLE_API_KEY_ID
 
 # The credential directory stays private. App resources and signatures must

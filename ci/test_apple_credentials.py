@@ -74,7 +74,16 @@ python3() {
 }
 curl() { touch "$private/issuer.cer"; }
 shasum() { cat >/dev/null; }
-openssl() { if [[ $1 == pkey ]]; then [[ $(cat) == key ]]; else echo fixture; fi; }
+openssl() { if [[ $1 == pkey ]]; then [[ $(cat "$5") == key ]]; else echo fixture; fi; }
+hdiutil() {
+    case "$1" in
+        create) cat >/dev/null; [[ "$*" == *"-encryption AES-256 -stdinpass"* ]] || return 90; touch "$image" ;;
+        attach) cat >/dev/null; [[ $FAIL != attach ]] || return 45 ;;
+        detach) [[ ! -f "$volume/AuthKey.p8" ]] || return 94 ;;
+        *) return 93 ;;
+    esac
+}
+stat() { if [[ "$3" == "$volume" && $FAIL != mount ]]; then echo 2; else echo 1; fi; }
 base64() { [[ $1 == -D ]] && cat; }
 security() {
     private_env || return 96
@@ -87,7 +96,8 @@ security() {
     esac
 }
 xcrun() {
-    [[ "$*" == *"--key /dev/stdin "* && "$(cat)" == key ]] || return 98
+    [[ "$*" == *"--key $volume/AuthKey.p8 "* && "$*" != *"--no-validate"* ]] || return 98
+    [[ "$(cat "$volume/AuthKey.p8")" == key ]] || return 99
     [[ $FAIL != notary ]] || return 44
 }
 (source ci/apple-keychain.sh python3 ci/notarize_macos.py)
@@ -96,7 +106,8 @@ if [[ -f "$RUNNER_TEMP/deleted" ]]; then echo deleted; rm "$RUNNER_TEMP/deleted"
 [[ -z "$(ls -A "$RUNNER_TEMP")" ]] || exit 95
 exit "$status"
 '''
-        for point, status in (("ok", 0), ("decode", 41), ("sign", 42), ("import", 43), ("notary", 44)):
+        for point, status in (("ok", 0), ("decode", 41), ("sign", 42), ("import", 43), ("notary", 44),
+                              ("attach", 45), ("mount", 1)):
             with self.subTest(point=point):
                 env = {k: v for k, v in os.environ.items() if k in ("PATH", "TEMP", "TMP", "SYSTEMROOT")}
                 result = subprocess.run(["bash", "-c", harness], env={**env, "FAIL": point},
