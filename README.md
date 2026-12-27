@@ -91,6 +91,52 @@ Reviewed version-bump PRs trigger publication after the full GitHub build passes
 
 See [development and validation](docs/DEVELOPMENT.md) for the GitHub Actions pipeline, [safe file operations and browser sessions](docs/SAFETY.md) for file-handling details, and the [security policy](SECURITY.md) for trust boundaries and vulnerability reporting.
 
+## Identify and check a local audio file
+
+The file inspection command reads the embedded artist, title, mix or version, ISRC, BPM and key. Give it one absolute path on standard input. The default operation runs locally and leaves the file untouched.
+
+```sh
+printf '%s\n' '{"path":"/music/Example Artist - Sample.flac"}' | onetagger-cli inspect-file --json
+```
+
+Add `--check-audio` to decode the selected audio stream through its end. The report counts decoded frames and reports whether a native audio checksum verified. Add `--recognize` to send an acoustic fingerprint of up to twelve seconds to Shazam. Either option can run independently. A fingerprint match is reported alongside the embedded tags so you can compare editions before a catalog lookup. [File inspection protocol](docs/provider-api-capabilities.md#local-file-inspection)
+
+## Read-only catalog lookup
+
+OneTagger CLI can look up an artist and full track title, including the mix name, without opening an audio file. To see which providers your CLI supports and which are configured, run this offline command.
+
+```sh
+onetagger-cli lookup-providers --json
+```
+
+For example, this query searches the UK iTunes catalog from a macOS or Linux shell.
+
+```sh
+printf '%s\n' '{"artist":"Kraftwerk","title":"Numbers"}' | onetagger-cli lookup --json --provider itunes-gb
+```
+
+Use the selectors below to choose a catalog. The JSON result distinguishes a match, a complete search with no match and an ambiguous edition.
+
+| Provider ID | Evidence on a match | Configuration |
+| --- | --- | --- |
+| `musicbrainz` | Recording ID and voted recording genres | No account |
+| `itunes`, `itunes-gb` | Song and collection IDs, primary song genre in the US or UK storefront | No account |
+| `deezer` | Track and album IDs, release genres and label | No account |
+| `discogs` | Release ID and track position, release genres, styles and label | `ONETAGGER_DISCOGS_TOKEN` |
+| `beatport` | Track and release IDs, track genre, subgenre and release label | `ONETAGGER_BEATPORT_TOKEN`, a provider-issued catalog access token |
+| `jamendo` | Jamendo track ID, album ID when present and track genres across its independent music catalog | `ONETAGGER_JAMENDO_CLIENT_ID`, your developer application ID |
+| `spotify` | Spotify US track and album IDs for the exact recording credit and edition | `ONETAGGER_SPOTIFY_CLIENT_ID` and `ONETAGGER_SPOTIFY_CLIENT_SECRET`, from your authorized developer application |
+
+Set the chosen provider’s variables in the calling application's environment. Use `lookup-providers --json` to check which adapters the installed CLI offers before making a request. recordbox uses these results as catalog evidence alongside local tags. [Protocol, service limits and source fields](docs/provider-api-capabilities.md#recording-metadata-for-related-track-software) · [recordbox](https://github.com/fantuz/recordbox)
+
+For an explicit Beatport track, replace `123456` with the track ID from its Beatport page.
+
+```sh
+printf '%s\n' '{"track_id":"123456"}' | onetagger-cli lookup --json --provider beatport
+```
+
+You can also pass a Beatport track URL as `url`. Supply `artist` or the full edition `title` to check those fields against the catalog. A release ID or release URL requires both fields to identify a specific mix. A track-only ID confirms the catalog item. Review that evidence against the local file before applying tags. [Beatport ID lookup protocol](docs/provider-api-capabilities.md#beatport-id-and-url-lookup)
+
 ## Related projects
 
 [rekordbox Migration Helper · Library Workbench](https://github.com/fantuz/rekordbox-migration-helper) complements OneTagger with library inspection, duplicate review and migration preparation for rekordbox collections.

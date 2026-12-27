@@ -35,13 +35,13 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: '10.11.0'
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           cache: pnpm
           cache-dependency-path: client/pnpm-lock.yaml
-      - name: Test provider pace, status counters and locale negotiation
-        run: node --experimental-strip-types --test ci/provider_pace.test.ts ci/status_index.test.ts ci/requests.test.ts ci/i18n_runtime.test.ts
+      - name: Test client-side logic
+        run: node --experimental-strip-types --test ci/*.test.ts
       - name: Build and typecheck locked frontend
         run: |
           pnpm --dir client install --frozen-lockfile
@@ -274,6 +274,12 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist
           Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile MicrosoftEdgeWebview2Setup.exe
+          $signature = Get-AuthenticodeSignature -FilePath 'MicrosoftEdgeWebview2Setup.exe'
+          if ($signature.Status -ne 'Valid' -or -not $signature.SignerCertificate -or
+              $signature.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -ne 'Microsoft Corporation') {
+            throw "Expected a valid Microsoft Corporation signature on the WebView2 bootstrapper; status: $($signature.Status)."
+          }
+          Write-Output "Verified Microsoft WebView2 bootstrapper SHA-256: $((Get-FileHash MicrosoftEdgeWebview2Setup.exe).Hash)"
           $version = (Get-Content -Raw VERSION).Trim()
           & 'C:\Program Files (x86)\NSIS\makensis.exe' "/DPRODUCT_VERSION=$version.0" 'assets\installer.nsi'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

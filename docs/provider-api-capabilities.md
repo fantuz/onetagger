@@ -171,7 +171,7 @@ Samik081’s beets-beatport4 integration provides public examples of the Beatpor
 
 ### Beatport ID and URL lookup
 
-OneTagger 2.6.1 advertises `"beatport_id_lookup": 1` in the offline `lookup-providers --json` response. Use the same configured `ONETAGGER_BEATPORT_TOKEN` and `lookup --json --provider beatport` command. Add one of these selectors to the standard input JSON object.
+A CLI with Beatport ID lookup advertises `"beatport_id_lookup": 1` in the offline `lookup-providers --json` response. Use the same configured `ONETAGGER_BEATPORT_TOKEN` and `lookup --json --provider beatport` command. Add one of these selectors to the standard input JSON object.
 
 | Selector | Example value | Other request fields |
 | --- | --- | --- |
@@ -187,7 +187,7 @@ A missing requested track or release, conflicting supplied metadata, or a comple
 
 ### Local file inspection
 
-OneTagger 2.6.0 advertises `"file_inspection": 1` in the offline `lookup-providers --json` response. To inspect a file, pass one UTF-8 JSON object to `inspect-file --json` on standard input and close the stream. The request accepts a single `path` containing the absolute path to a regular file, up to 64 KiB for the complete JSON request. The default reads embedded tags with the format's tag reader. WAV tag reading seeks across the audio chunk, including when the metadata follows a large recording.
+A CLI with file inspection advertises `"file_inspection": 1` in the offline `lookup-providers --json` response. To inspect a file, pass one UTF-8 JSON object to `inspect-file --json` on standard input and close the stream. The request accepts a single `path` containing the absolute path to a regular file, up to 64 KiB for the complete JSON request. The default reads embedded tags with the format's tag reader. WAV tag reading seeks across the audio chunk, including when the metadata follows a large recording.
 
 ```sh
 printf '%s\n' '{"path":"/music/Sample.flac"}' | onetagger-cli inspect-file --json --check-audio
