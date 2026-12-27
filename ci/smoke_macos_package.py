@@ -10,6 +10,7 @@ import sys
 import tempfile
 
 from macos_signature import architecture, verified_identity
+from macos_universal import MINIMUM
 
 CI = Path(__file__).resolve().parent
 BUNDLE_ID = "com.marekkon5.onetagger"
@@ -31,10 +32,14 @@ def check_installed(app, cli, arch, version, scratch, signing=None):
             raise ValueError(f"Installed {app}: {key} is {info.get(key)!r}, expected {value!r}")
     team = signing["team_id"] if signing is not None else None
     before = verified_identity(app, team)
-    if before["identifier"] != BUNDLE_ID or before["architecture"] != arch or architecture(cli) != arch:
+    if before["identifier"] != BUNDLE_ID:
+        raise ValueError("Unexpected app identifier")
+    if signing is None and (before["architecture"] != arch or architecture(cli) != arch):
         raise ValueError(f"Expected {BUNDLE_ID} and a native {arch} GUI and CLI")
     if signing is not None:
-        if (any(signing.get(k) != v for k, v in before.items())
+        if (before["architecture"] != "universal" or arch not in before["cdhash"]
+                or info.get("LSMinimumSystemVersionByArchitecture") != MINIMUM
+                or any(signing.get(k) != v for k, v in before.items())
                 or verified_identity(cli, team) != signing["cli"]):
             raise ValueError("Signed app or CLI differs from the protected release")
         subprocess.run(["/usr/bin/xcrun", "stapler", "validate", app], check=True)

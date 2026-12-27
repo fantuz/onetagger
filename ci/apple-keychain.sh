@@ -7,12 +7,14 @@ umask 077
 export -n APPLE_CERTIFICATE_P12 APPLE_CERTIFICATE_PASSWORD APPLE_API_KEY_P8
 export -n APPLE_SIGN_ID APPLE_TEAM_ID APPLE_API_KEY_ID APPLE_API_ISSUER
 [[ $(uname -s) == Darwin && ${GITHUB_ACTIONS:-} == true &&
-   ${GITHUB_REPOSITORY:-} == fantuz/onetagger && ${GITHUB_REF:-} == refs/heads/master &&
-   ( ${GITHUB_EVENT_NAME:-} == workflow_run || ${GITHUB_EVENT_NAME:-} == workflow_dispatch ) &&
+   ${GITHUB_REPOSITORY:-} == fantuz/onetagger && ${GITHUB_REF:-} == "refs/tags/v$(cat VERSION)" &&
+   ${GITHUB_REF_PROTECTED:-} == true &&
+   ( ${GITHUB_EVENT_NAME:-} == push || ${GITHUB_EVENT_NAME:-} == workflow_dispatch ) &&
    ${RELEASE_SHA:-} =~ ^[0-9a-f]{40}$ && ${GITHUB_SHA:-} == "$RELEASE_SHA" &&
-   $(git rev-parse HEAD) == "$RELEASE_SHA" && ${1:-} == python3 &&
+   $(git rev-parse HEAD) == "$RELEASE_SHA" && $(git rev-parse "$GITHUB_REF^{commit}") == "$RELEASE_SHA" &&
+   ${1:-} == python3 &&
    ${2:-} == ci/notarize_macos.py ]] || {
-    echo 'A reviewed onetagger release on master is required.' >&2
+    echo 'A protected OneTagger version tag is required.' >&2
     exit 1
 }
 : "${APPLE_CERTIFICATE_P12:?}" "${APPLE_CERTIFICATE_PASSWORD:?}" "${APPLE_TEAM_ID:?}" "${APPLE_SIGN_ID:?}"
@@ -37,6 +39,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 APPLE_CERTIFICATE_P12="$APPLE_CERTIFICATE_P12" APPLE_API_KEY_P8="$APPLE_API_KEY_P8" \
     python3 ci/apple_credentials.py
+printf '%s' "$APPLE_API_KEY_P8" | base64 -D | openssl pkey -check -noout >/dev/null
 
 # Pin the public G2 intermediate. Never alter system trust settings.
 curl --fail --silent --show-error --max-time 45 --retry 2 \
@@ -44,8 +47,8 @@ curl --fail --silent --show-error --max-time 45 --retry 2 \
 (cd "$private" && echo 'f16cd3c54c7f83cea4bf1a3e6a0819c8aaa8e4a1528fd144715f350643d2df3a  issuer.cer' | shasum -a 256 -c -)
 password=$(openssl rand -hex 32)
 security create-keychain -p "$password" "$APPLE_KEYCHAIN"
-# Four sequential Apple submissions can take up to 45 minutes each.
-security set-keychain-settings -lut 13200 "$APPLE_KEYCHAIN"
+# Two sequential Apple submissions can take up to 45 minutes each.
+security set-keychain-settings -lut 7200 "$APPLE_KEYCHAIN"
 security unlock-keychain -p "$password" "$APPLE_KEYCHAIN"
 security import "$private/issuer.cer" -k "$APPLE_KEYCHAIN"
 # The P12 stays password-encrypted until security imports it.

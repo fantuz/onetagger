@@ -18,6 +18,42 @@ from test_release import FakeGitHub, PARENT, REPO, RUN, SOURCE, VERSION, make_ar
 
 
 class SigningTests(unittest.TestCase):
+    def test_keychain_and_selected_identity_are_checked(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder).resolve() / "fixture.keychain-db"
+            path.touch()
+            env = dict(APPLE_KEYCHAIN=str(path), APPLE_SIGN_ID="a" * 40, APPLE_TEAM_ID="A012345678")
+            with patch.dict(os.environ, env):
+                self.assertEqual(signing.signing_environment(), (path, "a" * 40, "A012345678"))
+                for name, bad in (("APPLE_KEYCHAIN", "relative"), ("APPLE_KEYCHAIN", str(path.parent)),
+                                  ("APPLE_SIGN_ID", "bad"), ("APPLE_TEAM_ID", "team")):
+                    with patch.dict(os.environ, {name: bad}), self.assertRaises(ValueError):
+                        signing.signing_environment()
+
+    def test_verify_requires_the_selected_leaf_and_checks_every_architecture(self):
+        with patch.object(macos_signature.subprocess, "run", side_effect=RuntimeError) as run:
+            with self.assertRaises(RuntimeError):
+                macos_signature.verified_identity(Path("cli"), "A012345678", fingerprint="b" * 40)
+            args = run.call_args.args[0]
+            self.assertIn("--all-architectures", args)
+            self.assertIn('certificate leaf = H"' + "b" * 40 + '"', args[-2])
+            self.assertIn('subject.OU] = "A012345678"', args[-2])
+            self.assertIn("1.2.840.113635.100.6.1.13", args[-2])
+
+    def test_archive_size_and_entry_limits_apply_before_extraction(self):
+        from release_tools import checked_files
+        from unittest.mock import Mock
+        archive = Mock()
+        entry = zipfile.ZipInfo("onetagger-cli")
+        entry.file_size = 512 * 1024 * 1024 + 1
+        archive.infolist.return_value = [entry]
+        with self.assertRaisesRegex(ValueError, "oversized"):
+            checked_files(archive, {"onetagger-cli"})
+        entry.file_size = 32
+        archive.infolist.return_value = [entry, entry]
+        with self.assertRaisesRegex(ValueError, "Too many"):
+            checked_files(archive, {"onetagger-cli"})
+
     def test_each_build_input_checked_before_signing(self):
         with tempfile.TemporaryDirectory() as tmp:
             files = Path(tmp)
@@ -141,12 +177,13 @@ class SigningTests(unittest.TestCase):
 class SigningSourceTests(unittest.TestCase):
     def setUp(self):
         self.github = FakeGitHub()
+        self.github.tag = {"type": "commit", "sha": SOURCE}
         self.plan, _ = release.plan_release(self.github, RUN, REPO, "master")
         self.origin = {"id": 123, "head_sha": SOURCE}
         self.artifact = {"id": 1234, "name": f"onetagger-signed-{RUN}-1", "expired": False,
                          "workflow_run": self.origin}
-        self.run = dict(self.origin, head_repository={"full_name": REPO}, head_branch="master",
-                        event="workflow_run", status="completed", path=".github/workflows/release.yml")
+        self.run = dict(self.origin, head_repository={"full_name": REPO}, head_branch="v" + VERSION,
+                        event="push", status="completed", path=".github/workflows/release.yml")
 
     def read(self, path):
         if path == "actions/artifacts/1234":
@@ -156,19 +193,23 @@ class SigningSourceTests(unittest.TestCase):
         return self.github(path)
 
     def check(self, artifact="", **extra):
-        env = dict(GITHUB_SHA=SOURCE, RELEASE_SHA=SOURCE, GITHUB_REF="refs/heads/master",
+        env = dict(GITHUB_SHA=SOURCE, RELEASE_SHA=SOURCE, GITHUB_REF="refs/tags/v" + VERSION, GITHUB_REF_PROTECTED="true",
                    GITHUB_EVENT_NAME="workflow_dispatch")
         with (patch.dict(os.environ, {**env, **extra}), patch("release.checked_version", return_value=VERSION),
               patch("release.subprocess.check_output", return_value=SOURCE)):
             return release.signing_source(self.read, self.plan, REPO, artifact)
 
-    def test_signing_only_on_approved_master_revision(self):
+    def test_signing_only_on_protected_tag_for_approved_master_revision(self):
         self.assertIsNone(self.check())
         for key, value in (("GITHUB_SHA", PARENT), ("RELEASE_SHA", PARENT),
-                           ("GITHUB_REF", "refs/tags/v1.7.1"), ("GITHUB_EVENT_NAME", "pull_request")):
+                           ("GITHUB_REF", "refs/heads/master"), ("GITHUB_REF_PROTECTED", "false"),
+                           ("GITHUB_REF", "refs/tags/v1.7.2"), ("GITHUB_EVENT_NAME", "pull_request")):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 self.check(**{key: value})
-        self.github.tag = {"type": "commit", "sha": SOURCE}
+        for tag in (None, {"type": "commit", "sha": PARENT}):
+            with patch.object(self.github, "tag", tag), self.assertRaises(ValueError):
+                self.check()
+        self.github.release = {"draft": True}
         with self.assertRaisesRegex(ValueError, "Resume"):
             self.check()
         self.assertEqual(self.check("1234"), 123)

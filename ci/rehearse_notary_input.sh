@@ -15,6 +15,8 @@ trap cleanup EXIT
 password=$(openssl rand -hex 32)
 security create-keychain -p "$password" "$keychain"
 security unlock-keychain -p "$password" "$keychain"
+openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt |
+    openssl pkey -check -noout >/dev/null
 openssl ecparam -name prime256v1 -genkey -noout |
     openssl pkcs8 -topk8 -nocrypt |
     xcrun notarytool store-credentials onetagger-rehearsal --no-validate \

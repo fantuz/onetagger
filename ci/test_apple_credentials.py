@@ -55,8 +55,8 @@ class CredentialTests(unittest.TestCase):
 set -u
 export RUNNER_TEMP="$(mktemp -d)"
 trap 'rmdir "$RUNNER_TEMP"' EXIT
-export GITHUB_ACTIONS=true GITHUB_REPOSITORY=fantuz/onetagger GITHUB_REF=refs/heads/master
-export GITHUB_EVENT_NAME=workflow_run RELEASE_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+export GITHUB_ACTIONS=true GITHUB_REPOSITORY=fantuz/onetagger GITHUB_REF="refs/tags/v$(cat VERSION)" GITHUB_REF_PROTECTED=true
+export GITHUB_EVENT_NAME=push RELEASE_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 export GITHUB_SHA=$RELEASE_SHA APPLE_SIGN_ID=$RELEASE_SHA APPLE_TEAM_ID=A012345678
 export APPLE_CERTIFICATE_PASSWORD=fixture APPLE_CERTIFICATE_P12=container APPLE_API_KEY_P8=key
 export APPLE_API_KEY_ID=id APPLE_API_ISSUER=issuer
@@ -74,7 +74,7 @@ python3() {
 }
 curl() { touch "$private/issuer.cer"; }
 shasum() { cat >/dev/null; }
-openssl() { echo fixture; }
+openssl() { if [[ $1 == pkey ]]; then [[ $(cat) == key ]]; else echo fixture; fi; }
 base64() { [[ $1 == -D ]] && cat; }
 security() {
     private_env || return 96

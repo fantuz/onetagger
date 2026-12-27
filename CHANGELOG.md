@@ -2,17 +2,19 @@
 
 ## 2.6.10 — 2026-12-27
 
-OneTagger 2.6.10 makes it easier to verify a Mac download and trace it back to the build that passed testing.
+One download now runs natively on both Apple Silicon and Intel Macs. There is no need to choose a processor, install Homebrew or use Rosetta.
 
-### Verify a Mac download
+### Install OneTagger
 
-- Choose the **Intel** or **Apple Silicon** row below. Use its **SHA-256** file to check the DMG, app ZIP or CLI ZIP. Open the DMG and drag **OneTagger.app** to **Applications**, or extract the same app from the ZIP.
-- **App signing identity** now shows the public signing certificate fingerprint, hashes before and after signing, and Apple's app and disk image submission results. The standalone CLI may need internet access for its first launch.
+- **Most Mac users** can open `OneTagger-macos-universal.dmg`, drag **OneTagger.app** to **Applications** and eject the disk image. The universal app ZIP contains the same stapled app.
+- **Command-line users** can download `OneTagger-macos-universal-cli.zip`. The first launch may need internet access to check Apple's ticket.
+- **Updating a script?** Replace `macos-arm64` or `macos-intel` with `macos-universal` in the asset name. Check the downloaded file against `SHA256SUMS-macos-universal.txt`. Earlier releases retain their original files.
 
-### Release checks
+### What changed behind the download
 
-- OneTagger checks both native builds before importing any keys. The release stops if a package contains unexpected files or links, lacks its required signature or ticket files, or uses a different signing certificate.
-- This patch changes packaging and verification. The tagging workflow, audio support and library formats are unchanged.
+- Each Mac architecture is built and tested natively. The release verifies all four original executable slices before signing. One app and CLI submission plus one DMG submission replace four Apple submissions.
+- The **App signing identity** link shows the public certificate fingerprint, hashes for both tested inputs and the finished downloads, and Apple's submission results. Signing requires a protected release tag and reviewer approval.
+- Windows and Linux packaging, tag editing, audio support and library formats are unchanged.
 
 ## 2.6.9 — 2026-12-24
 

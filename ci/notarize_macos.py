@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -13,6 +14,8 @@ import zipfile
 
 from macos_dmg import APP, create_image
 from macos_signature import architecture, verified_identity
+from macos_universal import (APP_BINARY, CLI_BINARY, PLIST, UNIVERSAL, join, native_evidence, read_plist,
+                             verify_join)
 from release_tools import (APP_FILES, MACOS_ARCHES, RELEASE_PACKAGES, check_mac_archives, checked_files,
                            checked_version, sha256, verify_artifacts, write_manifest)
 
@@ -36,6 +39,15 @@ def unpack_build(archive, expected, destination):
 
 def run(*args):
     subprocess.run(args, check=True, timeout=180)
+
+
+def signing_environment():
+    keychain = Path(os.environ["APPLE_KEYCHAIN"])
+    fingerprint, team = os.environ["APPLE_SIGN_ID"], os.environ["APPLE_TEAM_ID"]
+    if (not keychain.is_absolute() or not keychain.is_file() or keychain.is_symlink()
+            or not re.fullmatch("[0-9A-Fa-f]{40}", fingerprint) or not re.fullmatch("[A-Z0-9]{10}", team)):
+        raise ValueError("Invalid signing keychain, certificate fingerprint or team")
+    return keychain, fingerprint, team
 
 
 def sign(item, keychain, fingerprint, *, app):
@@ -68,7 +80,7 @@ def sign_image(app, app_zip, keychain, fingerprint, team):
     create_image(app, image)
     run("/usr/bin/codesign", "--keychain", keychain, "--sign", fingerprint,
         "--identifier", BUNDLE_ID + ".dmg", "--timestamp", image)
-    identity = verified_identity(image, team)
+    identity = verified_identity(image, team, fingerprint=fingerprint)
     submission = submit_file(image, keychain)
     run("/usr/bin/xcrun", "stapler", "staple", image)
     run("/usr/bin/xcrun", "stapler", "validate", image)
@@ -92,17 +104,58 @@ def stage_pair(platform, original, payload):
     return app, cli, manifest
 
 
-def sign_pair(platform, original, final, source_info, keychain, fingerprint, team):
+def check_payload(original, payload):
+    # Reopen the joined candidate before signing. Never trust a staging path,
+    # a loose file or a join receipt in place of the original Build archives.
+    evidence, info, resources = native_evidence(original)
+    files = APP_FILES - {APP + "/Contents/_CodeSignature/CodeResources"} | {CLI_BINARY}
+    directories = {p for name in files for p in Path(name).parents if p.name}
+    expected = {Path(name) for name in files} | directories
+    if (payload.is_symlink() or {p.relative_to(payload) for p in payload.rglob("*")} != expected
+            or any((payload / p).is_symlink() or not
+                   ((payload / p).is_dir() if p in directories else (payload / p).is_file()) for p in expected)):
+        raise ValueError("Unexpected files or links in the joined package")
+    if (read_plist((payload / PLIST).read_bytes()) != info
+            or any(sha256(payload / APP / "Contents" / name) != expected_hash
+                   for name, expected_hash in resources.items())):
+        raise ValueError("Joined resources differ from the tested apps")
+    verify_join(payload, evidence)
+    return evidence
+
+
+def prepare(original, payload):
+    _, info, resources = native_evidence(original)
+    with tempfile.TemporaryDirectory(prefix="OneTagger native ") as temp:
+        roots = {}
+        for platform, (arch, _) in MACOS_ARCHES.items():
+            roots[arch] = Path(temp) / arch
+            stage_pair(platform, original / ("onetagger-" + platform), roots[arch])
+        payload.mkdir(parents=True)
+        for name in resources:
+            part = Path(APP) / "Contents" / name
+            (payload / part).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(roots["x86_64"] / part, payload / part)
+        subprocess.run(["/usr/bin/plutil", "-convert", "xml1", "-o", payload / PLIST, "-"],
+                       input=json.dumps(info), text=True, check=True)
+        for binary in (APP_BINARY, CLI_BINARY):
+            (payload / binary).parent.mkdir(parents=True, exist_ok=True)
+            join({arch: path / binary for arch, path in roots.items()}, payload / binary)
+    check_payload(original, payload)
+    print("Verified four tested slices, native resources and both deployment targets before key import")
+
+
+def sign_pair(original, payload, final, source_info, keychain, fingerprint, team):
+    platform = UNIVERSAL
     app_zip = f"OneTagger-{platform}.zip"
     cli_zip = f"OneTagger-{platform}-cli.zip"
     with tempfile.TemporaryDirectory(prefix="OneTagger signing ") as scratch:
         root = Path(scratch)
-        payload = root / "OneTagger"
-        app, cli, manifest = stage_pair(platform, original, payload)
+        inputs = check_payload(original, payload)
+        app, cli = payload / APP, payload / CLI_BINARY
         sign(cli, keychain, fingerprint, app=False)
         sign(app, keychain, fingerprint, app=True)
-        identity = verified_identity(app, team)
-        cli_identity = verified_identity(cli, team)
+        identity = verified_identity(app, team, fingerprint=fingerprint)
+        cli_identity = verified_identity(cli, team, fingerprint=fingerprint)
         if (identity["identifier"] != BUNDLE_ID or cli_identity["identifier"] != BUNDLE_ID + ".cli"
                 or identity["certificate_sha256"] != cli_identity["certificate_sha256"]):
             raise ValueError("Unexpected Developer ID executable identifier")
@@ -122,45 +175,41 @@ def sign_pair(platform, original, final, source_info, keychain, fingerprint, tea
                 or verified_identity(check / cli.name, team) != cli_identity):
             raise ValueError("Signed executable changed during packaging")
         run("/usr/bin/xcrun", "stapler", "validate", check / APP)
-        identity.update(cli=cli_identity, source_manifest_sha256=sha256(manifest),
-                        input_sha256={name: sha256(original / name) for name in (app_zip, cli_zip)},
+        identity.update(cli=cli_identity, native_inputs=inputs,
                         disk_image=sign_image(check / APP, final / app_zip, keychain, fingerprint, team),
                         notarization={"id": submission, "status": "Accepted", "stapled": APP})
         (final / f"SHA256SUMS-{platform}.txt").write_text(
             "".join(f"{sha256(final / name)}  {name}\n" for name in sorted(RELEASE_PACKAGES[platform])),
             encoding="utf-8",
         )
-        write_manifest(final, *source_info, platform, identity, original_manifest=manifest)
+        write_manifest(final, *source_info, platform, identity, original_root=original)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("original", type=Path)
+    parser.add_argument("payload", type=Path)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--preflight", action="store_true")
-    mode.add_argument("signed", type=Path, nargs="?")
+    mode.add_argument("--signed", type=Path)
     args = parser.parse_args()
     source = os.environ["RELEASE_SHA"]
     repository = os.environ["GITHUB_REPOSITORY"]
+    version = checked_version()
     if (sys.platform != "darwin" or repository != "fantuz/onetagger"
-            or os.environ["GITHUB_REF"] != "refs/heads/master"
-            or os.environ["GITHUB_EVENT_NAME"] not in ("workflow_run", "workflow_dispatch")
+            or os.environ["GITHUB_REF"] != "refs/tags/v" + version
+            or os.environ.get("GITHUB_REF_PROTECTED") != "true"
+            or os.environ["GITHUB_EVENT_NAME"] not in ("push", "workflow_dispatch")
             or os.environ["GITHUB_SHA"] != source
             or subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() != source):
-        raise ValueError("Only the reviewed master release commit can be signed")
-    info = (checked_version(), source, repository, os.environ["BUILD_RUN_ID"])
+        raise ValueError("Only the reviewed protected release tag can be signed")
+    info = (version, source, repository, os.environ["BUILD_RUN_ID"])
     verify_artifacts(args.original, *info)
     if args.preflight:
-        for platform in MACOS_ARCHES:
-            with tempfile.TemporaryDirectory(prefix="OneTagger preflight ") as temp:
-                stage_pair(platform, args.original / ("onetagger-" + platform), Path(temp))
-        print("Both native app and CLI inputs verified before key import")
+        prepare(args.original, args.payload)
         return
     args.signed.mkdir()
-    for platform in MACOS_ARCHES:
-        name = "onetagger-" + platform
-        sign_pair(platform, args.original / name, args.signed / name, info,
-                  os.environ["APPLE_KEYCHAIN"], os.environ["APPLE_SIGN_ID"], os.environ["APPLE_TEAM_ID"])
+    sign_pair(args.original, args.payload, args.signed / ("onetagger-" + UNIVERSAL), info, *signing_environment())
     verify_artifacts(args.original, *info, notarized=args.signed)
 
 

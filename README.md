@@ -54,10 +54,7 @@ OneTagger helps DJs enrich and organize the metadata in their own music files. A
   <a href="https://github.com/fantuz/onetagger/releases/latest/download/OneTagger-windows-setup.exe"><img src="https://img.shields.io/badge/Download%20for%20Windows-x64%20installer-0078D4?style=for-the-badge" alt="Download OneTagger for Windows — x64 installer" height="28"></a>
 </p>
 <p align="center">
-  <a href="https://github.com/fantuz/onetagger/releases/latest/download/OneTagger-macos-arm64.zip"><img src="https://img.shields.io/badge/Download%20for%20macOS-Apple%20Silicon%20ARM64-222222?style=for-the-badge" alt="Download OneTagger for macOS — Apple Silicon ARM64 application ZIP" height="28"></a>
-</p>
-<p align="center">
-  <a href="https://github.com/fantuz/onetagger/releases/latest/download/OneTagger-macos-intel.zip"><img src="https://img.shields.io/badge/Download%20for%20macOS-Intel%20x86--64-555555?style=for-the-badge" alt="Download OneTagger for macOS — Intel x86-64 application ZIP" height="28"></a>
+  <a href="https://github.com/fantuz/onetagger/releases/latest/download/OneTagger-macos-universal.dmg"><img src="https://img.shields.io/badge/Download%20for%20macOS-Universal%20DMG-222222?style=for-the-badge" alt="Download OneTagger for Mac — Apple Silicon and Intel" height="28"></a>
 </p>
 <p align="center">
   <a href="https://github.com/fantuz/onetagger/releases/latest/download/OneTagger-linux-x64.tar.gz"><img src="https://img.shields.io/badge/Download%20for%20Linux-x86--64%20tar.gz-2e7d32?style=for-the-badge" alt="Download OneTagger for Linux — x86-64 application tar.gz" height="28"></a>
@@ -87,8 +84,7 @@ Download the [latest release](https://github.com/fantuz/onetagger/releases/lates
 | Your computer | Desktop application | Command-line tool | SHA-256 |
 | --- | --- | --- | --- |
 | Windows x64 | [Installer](https://github.com/fantuz/onetagger/releases/latest/download/OneTagger-windows-setup.exe) · [Portable EXE](https://github.com/fantuz/onetagger/releases/latest/download/OneTagger-windows.exe) | [CLI EXE](https://github.com/fantuz/onetagger/releases/latest/download/OneTagger-windows-cli.exe) | [Checksums](https://github.com/fantuz/onetagger/releases/latest/download/SHA256SUMS-windows-x64.txt) |
-| macOS Apple Silicon (ARM64) | [Application ZIP](https://github.com/fantuz/onetagger/releases/latest/download/OneTagger-macos-arm64.zip) | [CLI ZIP](https://github.com/fantuz/onetagger/releases/latest/download/OneTagger-macos-arm64-cli.zip) | [Checksums](https://github.com/fantuz/onetagger/releases/latest/download/SHA256SUMS-macos-arm64.txt) |
-| macOS Intel (x86-64) | [Application ZIP](https://github.com/fantuz/onetagger/releases/latest/download/OneTagger-macos-intel.zip) | [CLI ZIP](https://github.com/fantuz/onetagger/releases/latest/download/OneTagger-macos-intel-cli.zip) | [Checksums](https://github.com/fantuz/onetagger/releases/latest/download/SHA256SUMS-macos-intel.txt) |
+| macOS (Intel and Apple Silicon) | [Disk image](https://github.com/fantuz/onetagger/releases/latest/download/OneTagger-macos-universal.dmg) · [Application ZIP](https://github.com/fantuz/onetagger/releases/latest/download/OneTagger-macos-universal.zip) | [CLI ZIP](https://github.com/fantuz/onetagger/releases/latest/download/OneTagger-macos-universal-cli.zip) | [Checksums](https://github.com/fantuz/onetagger/releases/latest/download/SHA256SUMS-macos-universal.txt) |
 | Linux x64 (x86-64) | [Application tar.gz](https://github.com/fantuz/onetagger/releases/latest/download/OneTagger-linux-x64.tar.gz) | [CLI tar.gz](https://github.com/fantuz/onetagger/releases/latest/download/OneTagger-linux-x64-cli.tar.gz) | [Checksums](https://github.com/fantuz/onetagger/releases/latest/download/SHA256SUMS-linux-x64.txt) |
 
 Extract ZIP/tar.gz packages before use. Each release includes a `SHA256SUMS-*.txt` file for each platform. Verify the downloaded asset against that file before running it. Windows packages are unsigned. Linux packages are built on Ubuntu 24.04 and require compatible glibc and ALSA runtimes. The Linux desktop executable also requires WebKitGTK 4.1; the separate CLI does not embed that webview.
@@ -108,13 +104,12 @@ positive, [submit the exact file to G DATA for review](https://www.gdata.de/help
 
 ### First launch on macOS
 
-Choose Apple Silicon ARM64 or Intel x86-64 from the
-[official release](https://github.com/fantuz/onetagger/releases/latest).
-Compare the download's SHA-256 digest with its entry in the matching checksum file.
+From v2.6.10, the same download runs natively on Intel and Apple Silicon.
+For [v2.6.9](https://github.com/fantuz/onetagger/releases/tag/v2.6.9) and older
+releases, choose the download matching your processor. Compare its SHA-256
+digest with the matching checksum file.
 
-- **Disk image**. If the release lists `OneTagger-macos-arm64.dmg` or
-  `OneTagger-macos-intel.dmg`, open the image for your Mac. Drag
-  **OneTagger.app** to the **Applications** shortcut, eject the disk image
+- **Disk image**. Open the DMG. Drag **OneTagger.app** to the **Applications** shortcut, eject the disk image
   and open OneTagger from Applications. The image has its own Developer ID
   signature and stapled notarization ticket.
 - **Application ZIP**. Extract it in Finder and move **OneTagger.app** to
@@ -139,20 +134,20 @@ The signed release uses Apple's hardened runtime. Native custom platforms
 must be signed by the same team or by Apple. See
 [plugin safety](SECURITY.md#files-providers-and-plugins) before installing them.
 
-For releases with an **App signing identity** link, download the manifest from
-the same row as your download. To compare the installed app's CDHash with the Apple
-Silicon manifest in Downloads, run the following command. For an Intel download,
-use `release-manifest-macos-intel.json`. A match prints the manifest's CDHash.
+From v2.6.10 the **App signing identity** link in the release table opens
+`release-manifest-macos-universal.json`. Its `macos_signing.cdhash` entries
+identify the two native versions of the installed app. Compare both with the
+values shown by macOS.
 
 ```sh
-cdhash=$(codesign -d --verbose=4 /Applications/OneTagger.app 2>&1 | sed -n 's/^CDHash=//p')
-grep -F "\"cdhash\": \"$cdhash\"" ~/Downloads/release-manifest-macos-arm64.json
+for cpu in x86_64 arm64; do
+  codesign --display --arch "$cpu" --verbose=4 /Applications/OneTagger.app 2>&1 | grep '^CDHash='
+done
 ```
 
-From v2.6.10, the Mac manifest also lists the SHA-256 fingerprint of the public
-signing certificate, the original Build ZIP hashes and the final download hashes.
-For a download check, use the **SHA-256** file from the same row. The original
-Build hashes describe the packages before Developer ID signing.
+The manifest includes the public signing certificate fingerprint and a record
+of the native builds used to make the universal app. Use the **SHA-256** file
+for the final DMG, app ZIP and CLI ZIP.
 
 ### Linux desktop
 
@@ -162,7 +157,7 @@ If the Linux native window freezes, launch `./onetagger --server --browser` to u
 
 For newer development builds, use the [Build workflow on master](https://github.com/fantuz/onetagger/actions/workflows/build.yml?query=branch%3Amaster+event%3Apush): choose a successful run and open its **Artifacts** section. Download the `onetagger-` artifact matching your platform and extract its outer ZIP to access the packages and checksums. GitHub requires sign-in for workflow artifacts, which are retained for 14 days. The `frontend` artifact is an intermediate build output, not an installable application.
 
-Reviewed version-bump PRs trigger publication after the full GitHub build passes. Maintainers can also prepare a draft or retry publication through the [release workflow](https://github.com/fantuz/onetagger/actions/workflows/release.yml); see [release preparation and recovery](docs/DEVELOPMENT.md#artifacts-and-releases).
+After the reviewed version passes the full build, a protected version tag starts the [release workflow](https://github.com/fantuz/onetagger/actions/workflows/release.yml). Publication requires approval, Apple acceptance and native checks. See [release preparation and recovery](docs/DEVELOPMENT.md#artifacts-and-releases).
 
 See [development and validation](docs/DEVELOPMENT.md) for the GitHub Actions pipeline, [safe file operations and browser sessions](docs/SAFETY.md) for file-handling details, and the [security policy](SECURITY.md) for trust boundaries and vulnerability reporting.
 
