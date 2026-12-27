@@ -113,6 +113,9 @@ jobs:
           path: ${{ runner.temp }}/release-artifacts
           merge-multiple: false
           digest-mismatch: error
+      - name: Verify both native app and CLI inputs before loading credentials
+        if: steps.check.outputs.prior_run == ''
+        run: python3 ci/notarize_macos.py "$RUNNER_TEMP/release-artifacts" --preflight
       - name: Require Developer ID, Apple acceptance and all app and disk image tickets
         if: steps.check.outputs.prior_run == ''
         env:

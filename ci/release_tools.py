@@ -5,8 +5,9 @@ from datetime import date
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
+import stat
 import struct
 import subprocess
 import sys
@@ -29,7 +30,15 @@ PACKAGES = {
 }
 # Thin, little-endian Mach-O architectures produced by the two native Mac jobs.
 MACOS_ARCHES = {"macos-intel": ("x86_64", 0x01000007), "macos-arm64": ("arm64", 0x0100000C)}
-SIGNED_SCHEMA = 4
+SIGNED_SCHEMA = 5
+# OneTagger ships one executable in the bundle, with no nested helpers or
+# plug-ins. Adding any requires an explicit change to the signing procedure.
+APP_FILES = {
+    "OneTagger.app/Contents/" + part for part in (
+        "Info.plist", "PkgInfo", "Resources/icon.icns", "MacOS/onetagger", "_CodeSignature/CodeResources"
+    )
+}
+STAPLED_FILES = APP_FILES | {"OneTagger.app/Contents/CodeResources"}
 # The Build workflow still produces the two tested ZIPs. Only the protected
 # release job has the stapled app needed to make the public disk image.
 RELEASE_PACKAGES = {
@@ -148,6 +157,36 @@ def provenance(version, source, repository, run_id, platform):
             "repository": repository, "run_id": str(run_id), "platform": platform}
 
 
+def checked_files(archive, expected):
+    """Check the entire ZIP directory before extraction, including directory entries."""
+    directories = {str(p) + "/" for name in expected for p in PurePosixPath(name).parents if p.name}
+    files = []
+    seen = set()
+    for item in archive.infolist():
+        name = item.filename
+        if item.orig_filename != name or name in seen or item.flag_bits & 1:
+            raise ValueError("Ambiguous or encrypted macOS ZIP entry")
+        seen.add(name)
+        mode = stat.S_IFMT(item.external_attr >> 16)
+        if item.is_dir():
+            if name not in directories or mode not in (0, stat.S_IFDIR) or item.file_size:
+                raise ValueError("Unexpected macOS ZIP directory")
+        elif (name not in expected or mode not in (0, stat.S_IFREG)
+              or not 0 < item.file_size <= 512 * 1024 * 1024):
+            raise ValueError("Unexpected macOS ZIP file or link")
+        else:
+            files.append(item)
+    if {item.filename for item in files} != expected:
+        raise ValueError("Missing required macOS ZIP contents")
+    return files
+
+
+def check_mac_archives(app_zip, cli_zip, *, signed):
+    for path, expected in ((app_zip, STAPLED_FILES if signed else APP_FILES), (cli_zip, {"onetagger-cli"})):
+        with zipfile.ZipFile(path) as archive:
+            checked_files(archive, expected)
+
+
 def check_ticket(ticket, stapled):
     submission = UUID(str(ticket.get("id"))) if isinstance(ticket, dict) else None
     if not submission or not submission.int or ticket != {
@@ -164,7 +203,8 @@ def check_disk_image(image, app_zip, signing):
     if (not isinstance(identity, dict) or not isinstance(identity.get("cdhash"), str)
             or not re.fullmatch("[a-f0-9]{40}", identity["cdhash"])
             or identity != {"identifier": signing["identifier"] + ".dmg", "signature": "developer-id",
-                            "team_id": signing["team_id"], "cdhash": identity["cdhash"]}
+                            "team_id": signing["team_id"], "cdhash": identity["cdhash"],
+                            "certificate_sha256": signing["certificate_sha256"]}
             or evidence["sha256"] != sha256(image) or evidence["app_zip_sha256"] != sha256(app_zip)):
         raise ValueError("Disk image signature or archive binding mismatch")
 
@@ -174,10 +214,12 @@ def verify_macos_signing(directory, platform, version, signing, original_manifes
     fields = {"architecture", "cdhash", "executable_sha256", "identifier", "signature"}
     signed = original_manifest is not None
     if signed:
-        fields.add("team_id")
-    extra = {"cli", "notarization", "disk_image", "source_manifest_sha256"} if signed else set()
+        fields.update(("team_id", "certificate_sha256"))
+    extra = {"cli", "notarization", "disk_image", "source_manifest_sha256", "input_sha256"} if signed else set()
     if not isinstance(signing, dict) or set(signing) != fields | extra:
         raise ValueError(f"Expected signing metadata for {platform}")
+    check_mac_archives(directory / f"OneTagger-{platform}.zip",
+                       directory / f"OneTagger-{platform}-cli.zip", signed=signed)
 
     def check_identity(identity):
         if (not isinstance(identity, dict) or set(identity) != fields
@@ -203,7 +245,12 @@ def verify_macos_signing(directory, platform, version, signing, original_manifes
     if signed:
         cli = signing["cli"]
         check_identity(cli)
+        original = json.loads(original_manifest.read_text(encoding="utf-8"))
+        inputs = {name: original["sha256"][name] for name in PACKAGES[platform]}
         if (not re.fullmatch("[A-Z0-9]{10}", signing["team_id"]) or cli["team_id"] != signing["team_id"]
+                or not re.fullmatch("[a-f0-9]{64}", signing["certificate_sha256"])
+                or cli["certificate_sha256"] != signing["certificate_sha256"]
+                or signing["input_sha256"] != inputs
                 or cli["identifier"] != identifier + ".cli"
                 or signing["source_manifest_sha256"] != sha256(original_manifest)):
             raise ValueError(f"Developer ID or source manifest mismatch for {platform}")
@@ -311,10 +358,10 @@ def verify_artifacts(directory, version, source, repository, run_id, *, notarize
             if signed:
                 submissions.add(signing["notarization"]["id"])
                 submissions.add(signing["disk_image"]["notarization"]["id"])
-                teams.add(signing["team_id"])
+                teams.add((signing["team_id"], signing["certificate_sha256"]))
         assets.extend(folder / name for name in sorted(expected_files))
     if notarized is not None and (len(submissions) != 2 * len(MACOS_ARCHES) or len(teams) != 1):
-        raise ValueError("Expected distinct Apple submissions from a single team")
+        raise ValueError("Expected distinct Apple submissions from a single team and certificate")
     return sorted(assets)
 
 

@@ -223,7 +223,8 @@ def release_body(plan, repository):
             "The application ZIP contains the same app. The app, CLI and DMG use Developer ID signatures "
             "and have passed Apple notarization. Both the app and DMG carry stapled tickets. "
             "The standalone CLI may need an internet connection on first use. "
-            "The manifest records CDHashes and Apple's results. "
+            "The manifest records the signing certificate fingerprint, input and output hashes, "
+            "CDHashes and both Apple submission results. "
             f"[First-launch instructions]({macos_help})\n\n"
             f"Source: [{plan['source']}](https://github.com/{repository}/commit/{plan['source']})\n\n"
             f"Validated build: https://github.com/{repository}/actions/runs/{plan['run_id']}\n")

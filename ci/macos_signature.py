@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 
 
 def architecture(binary: Path) -> str:
@@ -49,6 +50,17 @@ def developer_fields(report: str, team: str, *, disk_image=False) -> dict:
             "cdhash": fields["CDHash"].lower()}
 
 
+def certificate_sha256(item: Path) -> str:
+    """Hash the actual Developer ID leaf, independently on every verifying Mac."""
+    with tempfile.TemporaryDirectory(prefix="OneTagger certificate ") as folder:
+        subprocess.run(["/usr/bin/codesign", "--display", "--extract-certificates", str(item.absolute())],
+                       cwd=folder, check=True, timeout=30)
+        certificate = (Path(folder) / "codesign0").read_bytes()
+        if not certificate:
+            raise ValueError("Missing Developer ID leaf certificate")
+        return hashlib.sha256(certificate).hexdigest()
+
+
 def verified_identity(app: Path, team=None) -> dict:
     bundle = app.suffix == ".app" or app.is_dir()
     if bundle and not (app / "Contents/_CodeSignature/CodeResources").is_file():
@@ -64,9 +76,13 @@ def verified_identity(app: Path, team=None) -> dict:
     subprocess.run(verify + [str(app)], check=True)
     report = subprocess.check_output(["/usr/bin/codesign", "--display", "--verbose=4", str(app)],
                                      stderr=subprocess.STDOUT, text=True)
-    if app.suffix == ".dmg" and team is not None:
-        return developer_fields(report, team, disk_image=True)
-    identity = signature_fields(report) if team is None else developer_fields(report, team)
+    if team is not None:
+        identity = developer_fields(report, team, disk_image=app.suffix == ".dmg")
+        identity["certificate_sha256"] = certificate_sha256(app)
+        if app.suffix == ".dmg":
+            return identity
+    else:
+        identity = signature_fields(report)
     binary = app / "Contents/MacOS/onetagger" if bundle else app
     identity["architecture"] = architecture(binary)
     digest = hashlib.sha256()

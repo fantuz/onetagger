@@ -1,5 +1,6 @@
 """Exercise the protected release boundary offline with synthetic archives."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -13,10 +14,43 @@ import zipfile
 import macos_signature
 import notarize_macos as signing
 import release
-from test_release import FakeGitHub, PARENT, REPO, RUN, SOURCE, VERSION
+from test_release import FakeGitHub, PARENT, REPO, RUN, SOURCE, VERSION, make_artifacts
 
 
 class SigningTests(unittest.TestCase):
+    def test_each_build_input_checked_before_signing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            files = Path(tmp)
+            make_artifacts(files)
+            for platform, (arch, _) in signing.MACOS_ARCHES.items():
+                directory = files / ("onetagger-" + platform)
+                manifest = directory / f"release-manifest-{platform}.json"
+                identity = json.loads(manifest.read_text())["macos_signing"]
+                with (self.subTest(platform=platform),
+                      patch.object(signing, "verified_identity", return_value=identity) as check,
+                      patch.object(signing, "architecture", return_value=arch) as cpu):
+                    app, cli, source = signing.stage_pair(platform, directory, files / platform)
+                    self.assertTrue(app.is_dir() and cli.is_file())
+                    self.assertEqual(source, manifest)
+                    check.assert_called_once_with(app)
+                    cpu.assert_called_once_with(cli)
+                    cpu.return_value = "other"
+                    with self.assertRaisesRegex(ValueError, "input identity"):
+                        signing.stage_pair(platform, directory, files / (platform + "-changed"))
+
+    @patch("macos_signature.subprocess.run")
+    def test_fingerprint_comes_from_leaf_and_temporary_files_are_removed(self, run):
+        def extract(args, *, cwd, check, timeout):
+            self.assertTrue(check)
+            self.assertEqual(args[:3], ["/usr/bin/codesign", "--display", "--extract-certificates"])
+            self.assertTrue(Path(args[3]).is_absolute())
+            (Path(cwd) / "codesign0").write_bytes(b"leaf")
+            (Path(cwd) / "codesign1").write_bytes(b"issuer")
+        run.side_effect = extract
+        self.assertEqual(macos_signature.certificate_sha256(Path("OneTagger.app")),
+                         hashlib.sha256(b"leaf").hexdigest())
+        self.assertFalse(Path(run.call_args.kwargs["cwd"]).exists())
+
     def test_developer_identity_requires_secure_timestamp_team_and_runtime(self):
         report = (f"Identifier={signing.BUNDLE_ID}\nCodeDirectory v=20500 size=1397 flags=0x10000(runtime)\n"
                   "Authority=Developer ID Application: Example (A012345678)\nTimestamp=Dec 18, 2026\n"
@@ -60,6 +94,31 @@ class SigningTests(unittest.TestCase):
             output.return_value = json.dumps({"id": invalid, "status": "Accepted"})
             with self.assertRaises(ValueError):
                 signing.submit(Path("payload"), "temporary")
+
+    def test_archive_rejects_hidden_extras_directories_links_and_missing_tickets(self):
+        from release_tools import APP_FILES, STAPLED_FILES, checked_files
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "app.zip"
+            for extra, mode in (("__MACOSX/extra", stat.S_IFREG), ("../", stat.S_IFDIR),
+                                ("OneTagger.app/Contents/Frameworks/unexpected", stat.S_IFREG),
+                                ("OneTagger.app/Contents/", stat.S_IFLNK)):
+                with zipfile.ZipFile(archive, "w") as package:
+                    for name in STAPLED_FILES:
+                        package.writestr(name, b"fixture")
+                    entry = zipfile.ZipInfo(extra)
+                    entry.external_attr = (mode | 0o755) << 16
+                    package.writestr(entry, b"" if extra.endswith("/") else b"test")
+                with self.subTest(extra=extra), zipfile.ZipFile(archive) as package, self.assertRaises(ValueError):
+                    checked_files(package, STAPLED_FILES)
+            for absent in ("Contents/CodeResources", "Contents/_CodeSignature/CodeResources"):
+                with zipfile.ZipFile(archive, "w") as package:
+                    for name in STAPLED_FILES - {"OneTagger.app/" + absent}:
+                        package.writestr(name, b"fixture")
+                with zipfile.ZipFile(archive) as package:
+                    with self.assertRaises(ValueError):
+                        checked_files(package, STAPLED_FILES)
+                    if absent == "Contents/CodeResources":
+                        checked_files(package, APP_FILES)
 
     def test_staging_only_copies_expected_regular_executable(self):
         with tempfile.TemporaryDirectory() as tmp:

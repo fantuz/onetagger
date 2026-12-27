@@ -105,7 +105,7 @@ class FakeGitHub:
             self.branch = "c" * 40
 
 
-def make_macos_app(path, arch, version=VERSION):
+def make_macos_app(path, arch, version=VERSION, *, signed=False):
     cpu = {"arm64": 0x0100000C, "x86_64": 0x01000007}[arch]
     binary = struct.pack("<II", 0xFEEDFACF, cpu) + b"synthetic signed executable"
     identifier = "com.marekkon5.onetagger"
@@ -114,6 +114,10 @@ def make_macos_app(path, arch, version=VERSION):
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("OneTagger.app/Contents/Info.plist", plistlib.dumps(info))
         archive.writestr("OneTagger.app/Contents/MacOS/onetagger", binary)
+        for name in ("_CodeSignature/CodeResources", "Resources/icon.icns", "PkgInfo"):
+            archive.writestr("OneTagger.app/Contents/" + name, b"fixture")
+        if signed:
+            archive.writestr("OneTagger.app/Contents/CodeResources", b"ticket")
     return {"architecture": arch, "cdhash": "a" * 40, "executable_sha256": hashlib.sha256(binary).hexdigest(),
             "identifier": identifier, "signature": "adhoc"}
 
@@ -128,6 +132,8 @@ def make_artifacts(root):
         if platform.startswith("macos-"):
             arch = "arm64" if platform == "macos-arm64" else "x86_64"
             signing = make_macos_app(folder / f"OneTagger-{platform}.zip", arch)
+            with zipfile.ZipFile(folder / f"OneTagger-{platform}-cli.zip", "w") as archive:
+                archive.writestr("onetagger-cli", b"synthetic native CLI")
         (folder / f"SHA256SUMS-{platform}.txt").write_text(
             "".join(f"{tools.sha256(folder / name)}  {name}\n" for name in sorted(packages)), encoding="utf-8")
         tools.write_manifest(folder, VERSION, SOURCE, REPO, RUN, platform, signing)
@@ -138,22 +144,24 @@ def make_notarized(root, signed):
         folder = signed / ("onetagger-" + platform)
         folder.mkdir()
         manifest = root / folder.name / f"release-manifest-{platform}.json"
-        identity = make_macos_app(folder / f"OneTagger-{platform}.zip", arch)
+        identity = make_macos_app(folder / f"OneTagger-{platform}.zip", arch, signed=True)
         binary = struct.pack("<II", 0xFEEDFACF, cpu) + b"synthetic signed CLI"
         with zipfile.ZipFile(folder / f"OneTagger-{platform}-cli.zip", "w") as archive:
             archive.writestr("onetagger-cli", binary)
-        identity.update(signature="developer-id", team_id="A012345678")
+        identity.update(signature="developer-id", team_id="A012345678", certificate_sha256="c" * 64)
         cli = dict(identity, identifier=identity["identifier"] + ".cli",
                    executable_sha256=hashlib.sha256(binary).hexdigest())
         image = folder / f"OneTagger-{platform}.dmg"
         image.write_bytes(b"synthetic disk image: " + binary)
         image_info = {
             "identity": {"identifier": identity["identifier"] + ".dmg", "signature": "developer-id",
-                         "team_id": identity["team_id"], "cdhash": "b" * 40},
+                         "team_id": identity["team_id"], "cdhash": "b" * 40,
+                         "certificate_sha256": identity["certificate_sha256"]},
             "notarization": {"status": "Accepted", "id": str(uuid4()), "stapled": image.name},
             "sha256": tools.sha256(image), "app_zip_sha256": tools.sha256(image.with_suffix(".zip")),
         }
         identity.update(cli=cli, source_manifest_sha256=tools.sha256(manifest),
+                        input_sha256={n: tools.sha256(manifest.parent / n) for n in tools.PACKAGES[platform]},
                         disk_image=image_info,
                         notarization={"status": "Accepted", "id": str(uuid4()), "stapled": "OneTagger.app"})
         (folder / f"SHA256SUMS-{platform}.txt").write_text(
@@ -419,6 +427,8 @@ class ArtifactAndPublicationTests(unittest.TestCase):
             ("notarization", "status", "In Progress"), ("notarization", "stapled", ""),
             ("notarization", "id", other_id), ("notarization", "id", "not-an-id"),
             ("cli", "team_id", "B012345678"), ("cli", "signature", "adhoc"),
+            ("cli", "certificate_sha256", "d" * 64), (None, "certificate_sha256", "invalid"),
+            (None, "input_sha256", {}), ("input_sha256", "OneTagger-macos-intel-cli.zip", "0" * 64),
             ("cli", "executable_sha256", "0" * 64), ("cli", "architecture", "arm64"),
             (None, "signature", "adhoc"), (None, "source_manifest_sha256", "0" * 64),
         ):
@@ -445,6 +455,7 @@ class ArtifactAndPublicationTests(unittest.TestCase):
             ("notarization", "status", "In Progress"), ("notarization", "stapled", "OneTagger.app"),
             ("notarization", "id", app_id), ("notarization", "id", arm_id),
             ("identity", "team_id", "B012345678"), ("identity", "signature", "adhoc"),
+            ("identity", "certificate_sha256", "a" * 64),
             ("identity", "identifier", "different.dmg"), ("identity", "cdhash", "0"),
             ("identity", "cdhash", 10 ** 39),
             (None, "sha256", "0" * 64), (None, "app_zip_sha256", "0" * 64),
@@ -455,6 +466,17 @@ class ArtifactAndPublicationTests(unittest.TestCase):
             path.write_text(json.dumps(changed))
             with self.subTest(key=key, field=field, value=value), self.assertRaises(ValueError):
                 self.publish(True)
+        self.assertFalse(self.api.writes)
+
+    def test_each_platform_must_use_the_same_developer_certificate(self):
+        path = self.signed / "onetagger-macos-intel/release-manifest-macos-intel.json"
+        manifest = json.loads(path.read_text())
+        signing = manifest["macos_signing"]
+        for identity in (signing, signing["cli"], signing["disk_image"]["identity"]):
+            identity["certificate_sha256"] = "d" * 64
+        path.write_text(json.dumps(manifest))
+        with self.assertRaisesRegex(ValueError, "single team"):
+            self.publish(True)
         self.assertFalse(self.api.writes)
 
     def test_changed_or_missing_disk_image_blocks_publication(self):

@@ -90,7 +90,7 @@ def main():
     if (args.signed_manifest or args.rehearse_dmg) and not args.app_archive:
         parser.error("Disk image qualification requires the exact two ZIPs")
     if args.signed_manifest:
-        from release_tools import SIGNED_SCHEMA, sha256
+        from release_tools import SIGNED_SCHEMA, check_mac_archives, sha256
         dmg = args.app_archive.with_suffix(".dmg")
         receipt = json.loads(args.signed_manifest.read_text(encoding="utf-8"))
         signing = receipt["macos_signing"]
@@ -100,6 +100,7 @@ def main():
                 or any(sha256(path) != receipt["sha256"][path.name]
                        for path in (args.app_archive, args.cli_archive, dmg))):
             parser.error("Expected validated notarized release ZIPs and disk image")
+        check_mac_archives(args.app_archive, args.cli_archive, signed=True)
     if sys.platform != "darwin" or platform.machine() != args.arch:
         parser.error(f"Run from a native {args.arch} macOS GUI session")
 
