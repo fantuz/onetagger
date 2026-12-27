@@ -104,7 +104,7 @@ const { t } = useI18n({ useScope: 'global' });
 import Waveform from './Waveform.vue';
 import PlaylistDropZone from "./PlaylistDropZone.vue";
 import { Playlist, httpUrl } from '../scripts/utils';
-import { computed, onDeactivated, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { get1t } from '../scripts/onetagger';
 import { useRoute, useRouter } from 'vue-router';
 import { PLACEHOLDER_IMG } from '../scripts/quicktag';
@@ -128,17 +128,23 @@ function loadQTPlaylist() {
     $1t.loadQuickTag(qtPlaylist.value);
 }
 
-onMounted(() => {
-    // Unfocus callback
-    $1t.quickTagUnfocus = () => {
-        playButton.value!.$el.focus();
-        playButton.value!.$el.blur();
+function clearPlayerFocus() {
+    const button = playButton.value?.$el;
+    if (button) {
+        button.focus();
+        button.blur();
     }
+}
+
+onMounted(() => {
+    $1t.quickTagUnfocus = clearPlayerFocus;
     // Enable playlist dropzone
     enablePlaylist.value = useRouter().currentRoute.value.path.includes('quicktag');
 });
 
-onDeactivated(() => $1t.quickTagUnfocus = () => {});
+onUnmounted(() => {
+    if ($1t.quickTagUnfocus === clearPlayerFocus) $1t.quickTagUnfocus = () => {};
+});
 
 watch(useRoute(), (r) => {
     if (r.path == '/quicktag') enablePlaylist.value = true;

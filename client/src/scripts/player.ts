@@ -1,5 +1,5 @@
 import { markRaw } from 'vue';
-import { get1t, type OneTagger } from './onetagger';
+import { get1t } from './onetagger';
 import { httpUrl, wsUrl } from './utils';
 import { Requests } from './requests';
 
@@ -30,24 +30,33 @@ class Player {
     _starting = false;
     _playRequest = 0;
 
-    constructor($1t: OneTagger) {
-        // Read actual playback state. A delayed/background timer must never
-        // advance the track, stop it early, or accumulate an invented position.
-        setInterval(() => {
-            if (!this.path) return;
-            if ($1t.settings.value.clientSidePlayer) {
-                this.position = Math.round(this.audio.currentTime * 1000);
-            } else if (this._wantedPlay && !$1t.lock.value.locked && $1t.isConnected &&
-                (!this._syncPending || performance.now() - this._syncRequested >= 5000)) {
-                this._syncRequested = performance.now(); this._syncPending = true;
-                $1t.send('playerState').catch(() => { this._syncPending = false; });
-            }
+    _syncTimer?: number;
+
+    // Native playback needs the backend clock, including when auto-next runs in
+    // the background. Browser playback already publishes media time and seek events.
+    startStatePolling() {
+        if (this._syncTimer !== undefined) return;
+        const $1t = get1t();
+        this._syncTimer = window.setInterval(() => {
+            if ($1t.settings.value.clientSidePlayer || $1t.lock.value.locked || !$1t.isConnected) return;
+            const now = performance.now();
+            if (this._syncPending && now - this._syncRequested < 5000) return;
+            this._syncRequested = now;
+            this._syncPending = true;
+            $1t.send('playerState').catch(() => { this._syncPending = false; });
         }, 500);
+    }
+
+    stopStatePolling() {
+        if (this._syncTimer !== undefined) window.clearInterval(this._syncTimer);
+        this._syncTimer = undefined;
+        this._syncPending = false;
     }
 
     generateDefaultWaveform() { this.waveform = Array(WAVES).fill(0); }
 
     stop() {
+        this.stopStatePolling();
         ++this._generation; ++this._playRequest;
         this._requests.disconnect(new Error('Track changed'));
         this._waveformSocket?.close(); this._waveformSocket = undefined;
@@ -59,10 +68,11 @@ class Player {
     }
 
     disconnected() {
+        this.stopStatePolling();
         ++this._playRequest;
         this._requests.disconnect(new Error('Connection closed'));
         this._waveformSocket?.close(); this._waveformSocket = undefined;
-        this.audio.pause(); this._wantedPlay = false; this.playing = false; this._syncPending = false;
+        this.audio.pause(); this._wantedPlay = false; this.playing = false;
     }
 
     generateWaveform(path: string, generation = this._generation) {
@@ -119,12 +129,14 @@ class Player {
 
     ended() {
         if (this._ended) return;
+        this.stopStatePolling();
         this._ended = true; this._wantedPlay = false; this.playing = false;
         this.position = this.duration;
         if (get1t().settings.value.autoPlayNext) get1t().onQuickTagEvent('changeTrack', {offset: 1, autoPlay: true});
     }
 
     async play() {
+        if (!this.path) return;
         const $1t = get1t();
         const request = ++this._playRequest;
         const generation = this._generation;
@@ -154,12 +166,22 @@ class Player {
             } finally { if (generation === this._generation) this._starting = false; }
         } else {
             if (this.position >= this.duration) this.seek(0);
-            try { await $1t.send('playerPlay'); this.playing = true; }
-            catch (error) { this._wantedPlay = false; $1t.onError(String(error)); }
+            try {
+                await $1t.send('playerPlay');
+                if (generation !== this._generation || request !== this._playRequest) return;
+                this.playing = true;
+                this.startStatePolling();
+            } catch (error) {
+                if (generation !== this._generation || request !== this._playRequest) return;
+                this.stopStatePolling();
+                this._wantedPlay = false;
+                $1t.onError(String(error));
+            }
         }
     }
 
     pause() {
+        this.stopStatePolling();
         ++this._playRequest;
         this._wantedPlay = false; this.wasPlaying = false; this.playing = false;
         if (get1t().settings.value.clientSidePlayer) this.audio.pause();
@@ -167,6 +189,7 @@ class Player {
     }
 
     seek(position: number) {
+        if (!this.path) return;
         const pos = Math.max(0, Math.min(this.duration, Math.round(position)));
         this._ended = false;
         if (get1t().settings.value.clientSidePlayer) {
@@ -184,6 +207,7 @@ class Player {
     }
 
     loadTrack(path: string, autoPlay = false) {
+        this.stopStatePolling();
         const $1t = get1t();
         const resume = autoPlay || ($1t.settings.value.continuePlayback && this.wasPlaying);
         const generation = ++this._generation; ++this._playRequest;

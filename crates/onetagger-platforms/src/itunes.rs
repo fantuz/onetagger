@@ -1,9 +1,12 @@
+pub mod lookup;
+
 use anyhow::Error;
 use crate::cooldown::ProviderCooldown;
 use crate::request_pacer::RequestPacer;
 
 static COOLDOWN: ProviderCooldown = ProviderCooldown::new();
 static PACER: RequestPacer = RequestPacer::new();
+const MAX_REQUESTS_PER_MINUTE: i16 = 20;
 use std::time::Duration;
 use chrono::NaiveDate;
 use reqwest::blocking::{Client, Response};
@@ -17,32 +20,38 @@ pub struct ITunes {
     pub rate_limit: i16,
 }
 
+fn client_builder() -> reqwest::blocking::ClientBuilder {
+    Client::builder().user_agent("OneTagger/1.0")
+}
+
 impl ITunes {
     /// Create new instance
     pub fn new() -> ITunes {
         ITunes {
-            client: Client::builder()
-                .user_agent("OneTagger/1.0")
+            client: client_builder()
                 .build()
                 .unwrap(),
             slowdown: 2,
-            rate_limit: 20,
+            rate_limit: MAX_REQUESTS_PER_MINUTE,
         }
     }
 
     /// Make get request to API
     fn get(&mut self, path: &str, query: &[(&str, &str)]) -> Result<Response, Error> {
-        debug!("iTunes GET: {} {:?}", path, query);
+        debug!("iTunes GET: {}", path);
         COOLDOWN.check()?;
-        PACER.wait_per_minute(self.rate_limit.clamp(1, 20) as u16, self.slowdown);
+        PACER.wait_per_minute(
+            self.rate_limit.clamp(1, MAX_REQUESTS_PER_MINUTE) as u16,
+            self.slowdown,
+        );
         COOLDOWN.check()?;
 
         // Do request
         let res = self.client.get(&format!("https://itunes.apple.com{}", path))
             .query(query)
-            .send()?;
+            .send().map_err(reqwest::Error::without_url)?;
         COOLDOWN.check_response(&res, Duration::from_secs(60))?;
-        Ok(res.error_for_status()?)
+        Ok(res.error_for_status().map_err(reqwest::Error::without_url)?)
     }
 
     /// Search the iTunes API

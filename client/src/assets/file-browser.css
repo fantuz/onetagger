@@ -1,0 +1,18 @@
+.te-file {
+    padding: 2px;
+    padding-left: 4px;
+    border-radius: 8px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    overflow: hidden;
+}
+.te-file:hover {
+    background-color: #111312;
+}
+.path-display {
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    overflow: hidden;
+    direction: rtl;
+    text-align: left;
+}

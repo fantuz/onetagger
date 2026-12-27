@@ -251,10 +251,6 @@ onMounted(() => {
     background: var(--q-primary) !important;    
 }
 
-.custom-margin {
-    margin-top: 35px !important;
-}
-
 .click-highlight {
     padding: 4px;
     border-radius: 2px;

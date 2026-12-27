@@ -29,7 +29,7 @@
                 <div class='text-subtitle2 text-grey-6'>{{ t('tools.templateHelp') }}</div>
             
             <div dir='ltr' style='margin-top: -25px;'>
-                <div class='fake-cursor' :style='cursorStyle'>|</div>
+                <div class='fake-cursor' :class='{ editing: cursor >= 0 }' :style='cursorStyle' aria-hidden='true'>|</div>
                 <div class='template-text'>
                     <span v-if='config.template' v-html='highlighted'></span>
                     <span v-if='!config.template' class='template-input-placeholder'>{{ t('tools.filenameTemplate') }}</span>
@@ -184,7 +184,7 @@ const $1t = get1t();
 const $q = useQuasar();
 const config = ref(new RenamerConfig());
 const highlighted = ref(undefined);
-const cursor = ref(-99999);
+const cursor = ref(-1);
 const charWidth = ref(1.0);
 const suggestions = ref<any[]>([]);
 const suggestionIndex = ref(0);
@@ -255,7 +255,7 @@ function onSelectionChange() {
 
 /// Template blur
 function onBlur() {
-    cursor.value = -6969;
+    cursor.value = -1;
     suggestions.value = [];
 };
 
@@ -448,22 +448,21 @@ onUnmounted(() => {
 });
 
 const startable = computed(() => config.value.path && config.value.template);
-const cursorStyle = computed(() => `margin-left: ${12 + cursor.value * charWidth.value}px`);
+const cursorStyle = computed(() => ({ marginLeft: `${12 + Math.max(0, cursor.value) * charWidth.value}px` }));
 const suggestionsStyle = computed(() => {
-    let top = `margin-top: -${suggestionsTop}px;`;
-        if ((cursor.value * charWidth.value) > 500) {
-            return `${top} margin-left: ${12 + cursor.value * charWidth.value - 500}px`;
-        }
-    return `${top} margin-left: ${12 + cursor.value * charWidth.value}px`;
+    const left = cursor.value * charWidth.value;
+    return {
+        marginTop: `${-suggestionsTop.value}px`,
+        marginLeft: `${12 + (left > 500 ? left - 500 : left)}px`,
+    };
 });
 
-watch(() => config.value.template, () => {
-    // Debounce and render preview
-    let cur = config.value.template;
-    setTimeout(() => {
-        if (cur != config.value.template || !config.value.template || !startable.value) return;
-        updatePreview();
+watch(() => config.value.template, (_template, _previous, onCleanup) => {
+    if (!startable.value) return;
+    const timer = window.setTimeout(() => {
+        if (startable.value) updatePreview();
     }, 400);
+    onCleanup(() => window.clearTimeout(timer));
 });
 </script>
 
@@ -512,10 +511,16 @@ watch(() => config.value.template, () => {
     margin-left: 12px;
     font-weight: bold;
     font-size: 20px;
-    transition: margin-left 0.1s;
-    animation-name: blink;
-    animation-duration: 2s;
-    animation-iteration-count: infinite;
+    visibility: hidden;
+}
+.fake-cursor.editing {
+    visibility: visible;
+    animation: blink 2s infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+    .fake-cursor.editing {
+        animation: none;
+    }
 }
 
 @keyframes blink {
@@ -542,10 +547,6 @@ watch(() => config.value.template, () => {
 
 .help-suggestion-selected {
     background-color: #070707;
-}
-
-.custom-margin {
-    margin-top: 35px !important;
 }
 
 .keybind-icon {

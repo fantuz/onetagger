@@ -1,3 +1,5 @@
+pub mod lookup;
+
 use crate::cooldown::{retry_delay, ProviderCooldown};
 use crate::request_cache::RequestCache;
 use crate::request_pacer::RequestPacer;

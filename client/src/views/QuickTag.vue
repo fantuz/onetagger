@@ -21,7 +21,7 @@
     
         <!-- Sort -->
         <div class='col-9 row q-pb-sm text-caption text-weight-medium bg-darker text-grey-6 text-capitalize justify-between clickable' :style='"margin-top: 13px"'>
-            <span v-for='(option, i) in sortOptions' :key='"so"+i' @click='sort(option)' class='row q-pl-xs'>
+            <span v-for='option in sortOptions' :key='option' :data-testid='"quicktag-sort-" + option' @click='sort(option)' class='row q-pl-xs'>
                 <div :class='{"text-grey-4 clickable": sortOption == option}'>{{sortLabels[option]}}</div>
                 <div v-if='sortOption == option'>
                     <q-icon style='margin-bottom: 2px;' name='mdi-arrow-up' v-if='!sortDescending'></q-icon>
@@ -71,9 +71,9 @@
     <q-virtual-scroll data-testid='quicktag-list' v-if='$1t.quickTag.value.tracks.length > 0' ref='tracklist'
         :key='$1t.settings.value.quickTag.thinTracks ? "thin" : "full"'
         :items='tracks' :virtual-scroll-item-size='$1t.settings.value.quickTag.thinTracks ? 32 : 116'
-        class='tracklist qt-full-height' :class='{"qt-height": $1t.quickTag.value.track}' @scroll='onScroll'>
+        class='tracklist qt-full-height' :class='{"qt-height": $1t.quickTag.value.track}'>
         <template #default='{ item, index }'>
-            <div data-testid='quicktag-row' :key='item.path' :style='`min-height: ${$1t.settings.value.quickTag.thinTracks ? 32 : 116}px; width: ${tracklistWidth}`'
+            <div data-testid='quicktag-row' :key='item.path' :style='`min-height: ${$1t.settings.value.quickTag.thinTracks ? 32 : 116}px`'
                 @click='(event: MouseEvent) => trackClick(item, event)'>
                 <QuickTagTileThin v-if='$1t.settings.value.quickTag.thinTracks' :track='item' :odd='index % 2 === 1' />
                 <QuickTagTile v-else :track='item' :no-art-cache='noArtCacheList.includes(item.path)' />
@@ -232,17 +232,16 @@
 
 <script lang='ts' setup>
 import { useI18n } from 'vue-i18n';
-import { scroll, useQuasar } from 'quasar';
-import { Ref, computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { useQuasar } from 'quasar';
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { get1t } from '../scripts/onetagger.js';
-import { CustomTagInfo, QTTrack } from '../scripts/quicktag.js';
+import { QTTrack } from '../scripts/quicktag.js';
+import { QuickTagList } from '../scripts/quicktaglist';
 
 import ManualTag from '../components/ManualTag.vue';
 import QuickTagTile from '../components/QuickTagTile.vue';
 import QuickTagTileThin from '../components/QuickTagTileThin.vue';
 import QuickTagContextMenu from '../components/QuickTagContextMenu.vue';
-
-const { setVerticalScrollPosition } = scroll;
 
 const $1t = get1t();
 const $q = useQuasar();
@@ -274,7 +273,7 @@ function trackClick(track: QTTrack, event: MouseEvent) {
         event.stopPropagation();
         event.stopImmediatePropagation();
         
-        selectionCursor = tracks.value.findIndex(t => t.path == track.path);
+        selectionAnchor = track.path;
         $1t.toggleQTTrack(track);
         return;
     }
@@ -286,11 +285,13 @@ function trackClick(track: QTTrack, event: MouseEvent) {
         event.stopImmediatePropagation();
 
         // No existing selection to expand
-        if (selectionCursor === -1) {
+        const selectionCursor = selectionAnchor === undefined ? undefined : positions.value.get(selectionAnchor);
+        if (selectionCursor === undefined) {
             return;
         }
 
-        const currentIndex = tracks.value.findIndex(t => t.path == track.path);
+        const currentIndex = positions.value.get(track.path);
+        if (currentIndex === undefined) return;
         const startIndex = Math.min(selectionCursor, currentIndex);
         const endIndex = Math.max(selectionCursor, currentIndex);
 
@@ -298,13 +299,13 @@ function trackClick(track: QTTrack, event: MouseEvent) {
             $1t.addQTTrack(tracks.value[i]);
         }
 
-        selectionCursor = currentIndex;
+        selectionAnchor = track.path;
         return;
     }
 
     // Prevent clicking on same track
     if ($1t.quickTag.value.track.isSelected(track)) return;
-    selectionCursor = tracks.value.findIndex(t => t.path == track.path);
+    selectionAnchor = track.path;
     $1t.loadQTTrack(track);
 }
 
@@ -352,99 +353,42 @@ function sort(option: string) {
     } else {
         sortDescending.value = !sortDescending.value;
     }
-    // Unselect first
-    $1t.quickTag.value.track.removeAll();
+    // Preserve edited selections until the user saves or discards them.
+    if (!$1t.quickTag.value.track.isChanged()) $1t.quickTag.value.track.removeAll();
     filterTracks();
 }
 
-/// Filter tracks with search and sorting
+const list = new QuickTagList<QTTrack>();
+const tracks = shallowRef<QTTrack[]>([]);
+// The source track objects stay reactive. The visible order changes as one array.
+const positions = computed(() => {
+    const byPath = new Map<string, number>();
+    tracks.value.forEach((track, index) => {
+        if (!byPath.has(track.path)) byPath.set(track.path, index);
+    });
+    return byPath;
+});
+
 function filterTracks() {
-    let t = (() => {
-        let tracks = [...$1t.quickTag.value.tracks];
-
-        if (filter.value) {
-            let newFilter = filter.value.toLowerCase();
-            // title, artist or track or tags
-            tracks = $1t.quickTag.value.tracks.filter((t) => 
-                t.title.toLowerCase().includes(newFilter) || t.path.toLowerCase().includes(newFilter) ||
-                t.artists.some((a: string) => a.toLowerCase().includes(newFilter)) ||
-                (t.mood??'').toLowerCase().includes(newFilter) ||
-                t.getAllCustom().some((i: CustomTagInfo) => i.value.toLowerCase().includes(newFilter)) ||
-                (t.genres??[]).some((i: any) => i.toLowerCase().includes(newFilter))
-            );
-        }
-        if (!sortOption.value) return tracks;
-
-        // Sort
-        tracks.sort((a, b) => {
-            let va, vb;
-            switch (sortOption.value) {
-                // Arrays
-                case 'artist':
-                case 'genre':
-                    va = a[`${sortOption.value}s`].join(', ').toLowerCase();
-                    vb = b[`${sortOption.value}s`].join(', ').toLowerCase();
-                    break;
-                default:
-                    va = (a as any)[sortOption.value] ?? '';
-                    vb = (b as any)[sortOption.value] ?? '';
-                    if (typeof va === 'string') va = va.toLowerCase();
-                    if (typeof vb === 'string') vb = vb.toLowerCase();
-                    break;
-            }
-
-            // Compare
-            if (va < vb) {
-                return -1;
-            }
-            if (va > vb) {
-                return 1;
-            }
-            return 0;
-        });
-        if (sortDescending.value) tracks.reverse();
-
-        return tracks;
-    })();
-
-    // Unselect
-    if (!$1t.quickTag.value.track.isChanged() && $1t.quickTag.value.track.tracks.some(selected => !t.some(track => track.path === selected.path))) {
-        $1t.quickTag.value.track.removeAll();
+    tracks.value = list.visible($1t.quickTag.value.tracks, sortOption.value, sortDescending.value, filter.value);
+    const selection = $1t.quickTag.value.track;
+    if (selection.tracks.length && !selection.isChanged() &&
+        selection.tracks.some(track => !positions.value.has(track.path))) {
+        selection.removeAll();
     }
-    tracks.value = t;
-
-    // Fix width
-    fixTracklistWidth();
+    if (!selection.tracks.length) {
+        selectionAnchor = undefined;
+        selectionDirection = 0;
+    }
 }
 
-/// Find index of selected track in tracklist
-function findIndex(highest: boolean = true) {
-    var finalIndex = -1;
-    for (let i=0; i < $1t.quickTag.value.track.tracks.length; i++) {
-        let index = tracks.value.findIndex(t => t.path == $1t.quickTag.value.track.tracks[i].path);
-        // Get at least some index
-        if (finalIndex == -1 && index != -1) {
-            finalIndex = index;
-            continue;
-        }
-        // Highest index
-        if (highest && index > finalIndex) {
-            finalIndex = index;
-            continue;
-        }
-        // Lowest index
-        if (!highest && index != -1 && index < finalIndex) {
-            finalIndex = index;
-            continue;
-        }
+function findIndex(highest = true) {
+    let result = -1;
+    for (const track of $1t.quickTag.value.track.tracks) {
+        const index = positions.value.get(track.path);
+        if (index !== undefined && (result === -1 || (highest ? index > result : index < result))) result = index;
     }
-    return finalIndex;
-}
-
-// On scroll event
-function onScroll(e: Event) {
-    // Fix width
-    fixTracklistWidth(true);
+    return result;
 }
 
 // Open manual tag
@@ -481,36 +425,19 @@ function generatePlaylist() {
 const tracklist = ref<{ $el: HTMLElement; scrollTo: (index: number, edge?: 'center') => void }>();
 function scrollToIndex(index: number) { tracklist.value?.scrollTo(index, 'center'); }
 
-/// Update tracklist width to fit
-const tracklistWidth = ref('100%');
-function fixTracklistWidth(force = false) {
-    if (force) {
-        if (tracklist.value) {
-            tracklistWidth.value = `${tracklist.value!.$el.scrollWidth}px`;
-        }
-        return;
-    }
-    tracklistWidth.value = '100%';
-    setTimeout(() => {
-        if (tracklist.value) {
-            tracklistWidth.value = `${tracklist.value!.$el.scrollWidth}px`;
-        }
-    }, 20);
-}
-let resizeListener = () => fixTracklistWidth();
-window.addEventListener('resize', resizeListener);
-
-// Update track list
-let tracks: Ref<QTTrack[]> = ref([]);
 let filterTimer: ReturnType<typeof setTimeout> | undefined;
-watch(() => [$1t.quickTag.value.tracks, $1t.quickTag.value.tracks.length], () => {
-    // Coalesce fast network batches without postponing the first visible rows.
+function scheduleRefresh() {
+    // Coalesce incoming batches and same-length replacements from a multi-track save.
     if (filterTimer !== undefined) return;
-    filterTimer = setTimeout(() => { filterTimer = undefined; filterTracks(); }, 50);
-});
+    filterTimer = setTimeout(() => {
+        filterTimer = undefined;
+        filterTracks();
+    }, 50);
+}
+watch(() => [$1t.quickTag.value.tracks, $1t.quickTag.value.tracks.length], scheduleRefresh);
 
 /// Index of track for selection cursor
-let selectionCursor = -1;
+let selectionAnchor: string | undefined;
 let selectionDirection = 0;
 
 
@@ -543,7 +470,7 @@ onMounted(() => {
                 // Get largest index from selected tracks
                 var i = findIndex(offset > 0);
                 // Load next track
-                if (i != -1 && (i + offset) != tracks.value.length && (i + offset) >= 0) {
+                if (i != -1 && (i + offset) < tracks.value.length && (i + offset) >= 0) {
                     $1t.loadQTTrack(tracks.value[i + offset], data.force??false, data.autoPlay === true);
                 }
                 break;
@@ -557,9 +484,9 @@ onMounted(() => {
                     break;
                 }
                 if ($1t.quickTag.value.track.tracks.length == 1) {
-                    selectionCursor = findIndex();
+                    selectionAnchor = $1t.quickTag.value.track.tracks[0].path;
                 }
-                var i = selectionCursor;
+                var i = selectionAnchor === undefined ? -1 : (positions.value.get(selectionAnchor) ?? -1);
 
                 // Save directions and offsets to make the shift select working
                 var normOffset = Math.min(Math.max(offset, -1), 1);
@@ -568,9 +495,9 @@ onMounted(() => {
                 }
 
                 // Load next track
-                if (i != -1 && (i + offset) != tracks.value.length && (i + offset) >= 0) {
+                if (i != -1 && (i + offset) < tracks.value.length && (i + offset) >= 0) {
                     // Save correct direction and offset
-                    selectionCursor = i + offset;
+                    selectionAnchor = tracks.value[i + offset].path;
                     selectionDirection = normOffset;
 
                     $1t.toggleQTTrack(tracks.value[i + offset]);
@@ -613,7 +540,8 @@ onMounted(() => {
                 break;
 
             case 'quickTagSaved':
-                filterTracks();
+                list.invalidate();
+                scheduleRefresh();
                 break;
 
             // Manual tag trigger
@@ -640,6 +568,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+    list.invalidate();
     $1t.cancelQuickTagLoad();
     clearTimeout(filterTimer);
     // Save track index if single
@@ -653,15 +582,15 @@ onUnmounted(() => {
     $1t.settings.value.quickTag.sortOption = sortOption.value;
     $1t.settings.value.quickTag.sortDescending = sortDescending.value;
 
-    // Unregister listener
-    window.removeEventListener('resize', resizeListener);
 });
 
 /// Scroll to position
-watch($1t.quickTag.value.track, () => {
-    if ($1t.quickTag.value.track.tracks.length != 1) return;
-    let index = tracks.value.findIndex((t) => $1t.quickTag.value.track.tracks[0].path == t.path);
-    scrollToIndex(index);
+watch(() => {
+    const selected = $1t.quickTag.value.track.tracks;
+    return selected.length === 1 ? selected[0].path : undefined;
+}, path => {
+    const index = path === undefined ? undefined : positions.value.get(path);
+    if (index !== undefined) scrollToIndex(index);
 });
 
 </script>

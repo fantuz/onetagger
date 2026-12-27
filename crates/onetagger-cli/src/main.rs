@@ -6,7 +6,7 @@ use onetagger_ui::StartContext;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use convert_case::{Casing, Case};
 use onetagger_platforms::spotify::Spotify;
 use onetagger_renamer::{RenamerConfig, Renamer, TemplateParser};
@@ -14,6 +14,8 @@ use onetagger_shared::{VERSION, COMMIT};
 use onetagger_autotag::audiofeatures::{AudioFeaturesConfig, AudioFeatures};
 use onetagger_autotag::{Tagger, TaggerConfigExt, AudioFileInfoImpl};
 use onetagger_tagger::{TaggerConfig, AudioFileInfo, SupportedTag};
+
+mod inspect_file;
 
 fn input_files(path: &Path, subfolders: bool) -> Result<Vec<PathBuf>, Error> {
     if path.is_dir() { return Ok(AudioFileInfo::get_file_list(path, subfolders)); }
@@ -49,13 +51,57 @@ fn main() {
         return;
     }
 
-    // Setup logging
-    onetagger_shared::setup();
-    info!("\n\nStarting OneTagger v{VERSION} Commit: {COMMIT} OS: {}\n\n", std::env::consts::OS);
-
+    // Read-only JSON commands run without opening OneTagger's profile or creating an application log.
+    if !matches!(cli.action, Some(Actions::Lookup { .. } | Actions::LookupProviders { .. } | Actions::InspectFile { .. })) {
+        onetagger_shared::setup();
+        info!("\n\nStarting OneTagger v{VERSION} Commit: {COMMIT} OS: {}\n\n", std::env::consts::OS);
+    }
 
     let action = cli.action.unwrap();
     match &action {
+        Actions::InspectFile { recognize, check_audio, .. } => {
+            if let Err(error) = inspect_file::run(std::io::stdin().lock(), std::io::stdout().lock(), *recognize, *check_audio) {
+                eprintln!("File inspection failed: {error}");
+                std::process::exit(1);
+            }
+        }
+        Actions::LookupProviders { .. } => {
+            let services: Vec<_> = LookupProvider::value_variants().iter().map(|provider| {
+                let mut service = serde_json::json!({
+                    "id": provider.to_possible_value().unwrap().get_name(),
+                    "configured": provider.configured(),
+                });
+                if let Some(delay) = provider.lookup_delay_ms() {
+                    service["lookup_delay_ms"] = delay.into();
+                }
+                service
+            }).collect();
+            println!("{}", serde_json::json!({
+                "schema": 1,
+                "providers": services,
+                "file_inspection": 1,
+                "beatport_id_lookup": 1,
+            }));
+        }
+        Actions::Lookup { provider, .. } => {
+            let (input, output) = (std::io::stdin().lock(), std::io::stdout().lock());
+            use onetagger_platforms::itunes::lookup::Storefront;
+            let result = match provider {
+                LookupProvider::Musicbrainz => onetagger_platforms::musicbrainz::lookup::run(input, output),
+                LookupProvider::Itunes => onetagger_platforms::itunes::lookup::run(input, output),
+                LookupProvider::ItunesGb => onetagger_platforms::itunes::lookup::run_in(Storefront::Gb, input, output),
+                LookupProvider::Discogs => onetagger_platforms::discogs::lookup::run(input, output),
+                LookupProvider::Beatport => onetagger_platforms::beatport::lookup::run(input, output),
+                LookupProvider::Spotify => onetagger_platforms::spotify::lookup::run(input, output),
+                LookupProvider::Jamendo => onetagger_platforms::jamendo::run(input, output),
+                LookupProvider::Deezer => onetagger_platforms::deezer::lookup::run(input, output),
+            };
+            if let Err(error) = result {
+                let (code, message) = lookup_failure(&error);
+                eprintln!("{message}");
+                std::process::exit(code);
+            }
+        }
         Actions::Autotagger { path, report, selection_manifest, .. } => {
             let config = action.get_at_config().expect("Failed loading config file!");
             debug!("{:?}", config);
@@ -199,8 +245,82 @@ struct Cli {
     audiofeatures_config: bool,
 }
 
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum LookupProvider {
+    Musicbrainz,
+    Itunes,
+    ItunesGb,
+    Deezer,
+    Discogs,
+    Beatport,
+    Spotify,
+    Jamendo,
+}
+
+impl LookupProvider {
+    // Minimum delay inside the one-shot command before its first outbound request.
+    fn lookup_delay_ms(self) -> Option<u64> {
+        use onetagger_platforms::{deezer, itunes, musicbrainz};
+        match self {
+            Self::Musicbrainz => Some(musicbrainz::lookup::LOOKUP_INITIAL_DELAY_MS),
+            Self::Itunes | Self::ItunesGb => Some(itunes::lookup::LOOKUP_INITIAL_DELAY_MS),
+            Self::Deezer => Some(deezer::lookup::LOOKUP_INITIAL_DELAY_MS),
+            Self::Discogs | Self::Beatport | Self::Spotify | Self::Jamendo => None,
+        }
+    }
+
+    fn configured(self) -> bool {
+        match self {
+            Self::Discogs => std::env::var("ONETAGGER_DISCOGS_TOKEN").is_ok_and(|t| !t.trim().is_empty()),
+            Self::Jamendo => onetagger_platforms::jamendo::configured(),
+            Self::Beatport => onetagger_platforms::beatport::lookup::configured(),
+            Self::Spotify => onetagger_platforms::spotify::lookup::configured(),
+            Self::Musicbrainz | Self::Itunes | Self::ItunesGb | Self::Deezer => true,
+        }
+    }
+}
+
+fn lookup_failure(error: &Error) -> (i32, String) {
+    if let Some(limit) = error.downcast_ref::<onetagger_platforms::ProviderRateLimited>() {
+        return (3, format!("Provider is busy. Retry after {} s.", limit.retry_after_seconds()));
+    }
+    if error.is::<onetagger_platforms::spotify::SpotifyQuotaExceeded>() {
+        return (4, "Spotify application quota exhausted. Check this application's quota before retrying.".into());
+    }
+    if error.is::<onetagger_platforms::CatalogAccessDenied>() {
+        return (5, onetagger_platforms::CatalogAccessDenied.to_string());
+    }
+    (1, format!("Lookup failed: {error:#}"))
+}
+
 #[derive(Subcommand, Debug, Clone)]
 enum Actions {
+    /// Read embedded identity from a local audio file. The JSON request contains its absolute path.
+    InspectFile {
+        #[clap(long, required = true)]
+        json: bool,
+        /// Send a short acoustic fingerprint to Shazam for identification
+        #[clap(long)]
+        recognize: bool,
+        /// Decode the complete audio stream and report any detected failure
+        #[clap(long)]
+        check_audio: bool,
+    },
+    /// List installed catalog lookup providers and their local configuration status, offline
+    LookupProviders {
+        #[clap(long, required = true)]
+        json: bool,
+    },
+    /// Look up catalog metadata from a JSON request on stdin without editing files
+    Lookup {
+        /// Read artist and edition title, or an explicit Beatport selector, and print one JSON result
+        #[clap(long, required = true)]
+        json: bool,
+        /// Service to contact. MusicBrainz preserves the original JSON recording protocol.
+        #[clap(long, value_enum, default_value = "musicbrainz")]
+        provider: LookupProvider,
+    },
+
     /// Start Autotagger in CLI mode
     Autotagger {
         /// Audio file, music directory or M3U playlist (overrides config)
@@ -484,6 +604,29 @@ impl Actions {
 #[cfg(test)]
 mod input_tests {
     use super::*;
+
+    #[test]
+    fn lookup_exit_codes_separate_cooldown_account_quota_and_rejected_access() {
+        use onetagger_platforms::{CatalogAccessDenied, ProviderRateLimited, spotify::SpotifyQuotaExceeded};
+        let limited = ProviderRateLimited::retry_after(std::time::Duration::from_secs(30));
+        assert_eq!(lookup_failure(&limited.into()).0, 3);
+        assert_eq!(lookup_failure(&SpotifyQuotaExceeded { deferred: false }.into()).0, 4);
+        let rejected = Error::new(CatalogAccessDenied).context("private server details");
+        let (code, message) = lookup_failure(&rejected);
+        assert_eq!(code, 5);
+        assert!(!message.contains("private"));
+        assert_eq!(lookup_failure(&anyhow::anyhow!("unavailable")).0, 1);
+    }
+
+    #[test]
+    fn lookup_accepts_only_its_json_interface() {
+        assert!(matches!(Cli::try_parse_from(["onetagger-cli", "lookup", "--json"]).unwrap().action,
+            Some(Actions::Lookup { json: true, provider: LookupProvider::Musicbrainz })));
+        assert!(matches!(Cli::try_parse_from(["onetagger-cli", "lookup", "--json", "--provider", "itunes"]).unwrap().action,
+            Some(Actions::Lookup { provider: LookupProvider::Itunes, .. })));
+        assert!(Cli::try_parse_from(["onetagger-cli", "lookup", "--json", "--provider", "unknown"]).is_err());
+        assert!(Cli::try_parse_from(["onetagger-cli", "lookup", "--json", "--path", "file.mp3"]).is_err());
+    }
 
     #[test]
     fn direct_audio_playlist_and_directory_resolve_the_expected_paths() {

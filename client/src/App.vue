@@ -25,7 +25,7 @@
                     <!-- Settings -->
                     <div class="col-auto row no-wrap justify-end items-center">
                         <LanguageSelector compact class="q-mr-sm" />
-                        <q-btn data-testid="settings-open" :aria-label="t('common.settings')" flat round dense icon="mdi-cog" @click="settings = true" ></q-btn>
+                        <q-btn data-testid="settings-open" :aria-label="t('common.settings')" flat round dense icon="mdi-cog" @click="openSettings" ></q-btn>
                     </div>
                 </q-toolbar>
             </q-header>
@@ -39,7 +39,7 @@
                     <QuickTagFileBrowser v-if='left'></QuickTagFileBrowser>
                 </q-drawer>
                 <q-drawer :breakpoint="1000" v-model="right" side="right" :width="200" >
-                    <QuickTagRight></QuickTagRight>
+                    <QuickTagRight v-if='right'></QuickTagRight>
                 </q-drawer>
             </div>
 
@@ -76,7 +76,7 @@
         <div v-if='$1t.quickTag.value.saving > 0' role='status' class='fixed-top bg-darker text-primary text-center q-pa-sm' style='z-index: 7000'>{{t('tools.savingChanges')}}</div>
 
         <!-- Settings -->
-        <Settings v-model="settings" @close="settingsClosed"></Settings>
+        <Settings v-if="settingsVisited" v-model="settings" @close="settingsClosed"></Settings>
 
         <!-- Min size dialog -->
         <q-dialog v-model="sizeDialog" persistent>
@@ -126,12 +126,11 @@ import axios from 'axios';
 
 import { compareVersions } from 'compare-versions';
 import { useQuasar } from 'quasar';
-import {computed, onMounted, ref, watch} from "vue";
+import { defineAsyncComponent, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { get1t } from "./scripts/onetagger.js";
 
 import HelpButton from './components/HelpButton.vue';
-import Settings from './components/Settings.vue';
 import LanguageSelector from './components/LanguageSelector.vue';
 import QuickTagRight from './components/QuickTagRight.vue';
 import QuickTagGenreBar from './components/QuickTagGenreBar.vue';
@@ -141,6 +140,8 @@ import PlayerBar from './components/PlayerBar.vue';
 import FolderBrowser from './components/FolderBrowser.vue';
 import LogoText from './components/LogoText.vue';
 
+const Settings = defineAsyncComponent(() => import('./components/Settings.vue'));
+
 const $1t = get1t();
 const $q = useQuasar();
 const router = useRouter();
@@ -149,6 +150,7 @@ const left = ref(false);
 const right = ref(false);
 const footer = ref(false);
 const settings = ref(false);
+const settingsVisited = ref(false);
 const sizeDialog = ref(false);
 const update = ref<undefined | { url: string, version: string, changelog: string }>(undefined);
 const updateDialog = ref(false);
@@ -223,15 +225,33 @@ async function checkUpdates() {
     }
 }
 
+// Keep the selected settings tab and any drafts between visits.
+function openSettings() {
+    settingsVisited.value = true;
+    settings.value = true;
+}
+
 // When settings closed
 function settingsClosed() {
     settings.value = false;
     $1t.quickTagUnfocus();
 }
 
+let waveformWidth: number | undefined;
 function setWaveformWidth() {
-    document.documentElement.style.setProperty('--waveform-wave', Math.min(Math.round(20 + ((window.innerWidth - 1200) / 10)), 70).toString());
+    const width = Math.min(Math.round(20 + (window.innerWidth - 1200) / 10), 70);
+    if (width !== waveformWidth) {
+        waveformWidth = width;
+        document.documentElement.style.setProperty('--waveform-wave', String(width));
+    }
 }
+
+function onResize() {
+    setWaveformWidth();
+    sizeDialog.value = window.innerHeight < 550 || window.innerWidth < 1200;
+}
+
+let updateTimer: number;
 
 // Setup
 onMounted(() => {
@@ -239,16 +259,7 @@ onMounted(() => {
 
     // Handle resize to apply min height/width
     setWaveformWidth();
-    window.addEventListener("resize", () => {
-        // Fix waveform
-        setWaveformWidth();
-        
-        if (window.innerHeight < 550 || window.innerWidth < 1200) {
-            sizeDialog.value = true;
-        } else {
-            sizeDialog.value = false;
-        }
-    });
+    window.addEventListener("resize", onResize);
 
     // Show QT sidebar
     if (isRoute('quicktag')) {
@@ -260,7 +271,12 @@ onMounted(() => {
     }
 
     // Wait for app to load to check for updates
-    setTimeout(() => checkUpdates(), 5000);
+    updateTimer = window.setTimeout(checkUpdates, 5000);
+});
+
+onUnmounted(() => {
+    window.removeEventListener("resize", onResize);
+    window.clearTimeout(updateTimer);
 });
 
 // Only one routed page participates in layout during a transition.
@@ -291,11 +307,7 @@ watch(() => router.currentRoute.value.path, (path) => {
 
 .fade-enter-active,
 .fade-leave-active {
-    transition-property: opacity;
-    transition-duration: 0.25s;
-}
-.fade-enter-active {
-    transition-delay: 0.25s;
+    transition: opacity 120ms ease-out;
 }
 .fade-enter-from,
 .fade-leave-to {
@@ -313,6 +325,15 @@ watch(() => router.currentRoute.value.path, (path) => {
 
 .spin {
     animation: rotation 2s infinite linear;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .fade-enter-active, .fade-leave-active {
+        transition: none;
+    }
+    .spin {
+        animation: none;
+    }
 }
 
 .q-tab__indicator {
