@@ -1,5 +1,19 @@
 ## Unreleased (fantuz fork)
 
+## 2.6.10 — 2026-12-27
+
+OneTagger 2.6.10 makes it easier to verify a Mac download and trace it back to the build that passed testing.
+
+### Verify a Mac download
+
+- Choose the **Intel** or **Apple Silicon** row below. Use its **SHA-256** file to check the DMG, app ZIP or CLI ZIP. Open the DMG and drag **OneTagger.app** to **Applications**, or extract the same app from the ZIP.
+- **App signing identity** now shows the public signing certificate fingerprint, hashes before and after signing, and Apple's app and disk image submission results. The standalone CLI may need internet access for its first launch.
+
+### Release checks
+
+- OneTagger checks both native builds before importing any keys. The release stops if a package contains unexpected files or links, lacks its required signature or ticket files, or uses a different signing certificate.
+- This patch changes packaging and verification. The tagging workflow, audio support and library formats are unchanged.
+
 ## 2.6.9 — 2026-12-24
 
 OneTagger 2.6.9 adds an easier Mac installation and improves how the editor handles Ogg files with existing artwork and custom DJ tags.

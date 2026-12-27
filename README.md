@@ -149,6 +149,11 @@ cdhash=$(codesign -d --verbose=4 /Applications/OneTagger.app 2>&1 | sed -n 's/^C
 grep -F "\"cdhash\": \"$cdhash\"" ~/Downloads/release-manifest-macos-arm64.json
 ```
 
+From v2.6.10, the Mac manifest also lists the SHA-256 fingerprint of the public
+signing certificate, the original Build ZIP hashes and the final download hashes.
+For a download check, use the **SHA-256** file from the same row. The original
+Build hashes describe the packages before Developer ID signing.
+
 ### Linux desktop
 
 If the Linux native window freezes, launch `./onetagger --server --browser` to use the same local backend in your browser. From the separately extracted CLI archive, use `./onetagger-cli server --browser` instead. This avoids the native WebKitGTK display path. Include your distribution, WebKitGTK version, GPU and Wayland/X11 session when reporting a native-window issue; browser success alone does not identify its exact cause.

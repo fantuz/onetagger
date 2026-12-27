@@ -116,7 +116,22 @@ The Intel and Apple Silicon downloads each contain a single native architecture.
 
 ### Developer ID and notarization
 
-Build and Homebrew continue to sign the app ad hoc. The release workflow runs from the reviewed `master` commit before the tag is created. Configure the `apple-signing` environment for that branch only, with a required reviewer. Store the signing identity and notary credentials only in that environment. The seven secret names are `APPLE_CERTIFICATE_P12` and `APPLE_API_KEY_P8` (both base64), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGN_ID` (certificate SHA-1 fingerprint), `APPLE_TEAM_ID`, `APPLE_API_ISSUER` and `APPLE_API_KEY_ID`.
+Build and Homebrew sign the app ad hoc. The release tag is created **after** qualification, so the protected release starts from the exact reviewed `master` commit. Restrict the `apple-signing` environment to that branch and require a reviewer. Check the source revision, version, Build and artifact IDs before approval. The job rechecks the selected Build and inspects both native apps and CLIs before the signing step can load any credentials.
+
+A [Developer ID Application certificate](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/) belongs to the team. The team can sign several bundle identifiers with one identity. OneTagger uses its own key pair to isolate replacement and revocation. Authentication to Apple's notary service uses a separate App Store Connect API key.
+
+| Protected value | Format and purpose |
+| --- | --- |
+| `APPLE_CERTIFICATE_P12` | Base64 of the binary password-protected PKCS#12 export containing the Developer ID certificate and private key |
+| `APPLE_CERTIFICATE_PASSWORD` | Password for that export |
+| `APPLE_SIGN_ID` | 40 hexadecimal characters identifying the certificate in the temporary keychain |
+| `APPLE_TEAM_ID` | Ten-character Apple signing team identifier |
+| `APPLE_API_KEY_P8` | Base64 of the entire original PEM file, including its PRIVATE KEY delimiters and newlines |
+| `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` | App Store Connect key ID and issuer UUID for that file |
+
+Encode both files exactly once. A raw PEM value here fails validation. The signing step uses a private temporary directory and passes the keychain explicitly to the signing tools. It removes the keychain and loose files on completion, errors and handled interruption. Never put keys, passwords or the keychain in the repository, artifacts, logs or caches.
+
+Before expiry, prepare a replacement identity and check its team, validity and fingerprint. Update the protected P12, password and fingerprint together while releases are paused. Rotate API credentials independently as a matching key, ID and issuer. Run the offline tests with synthetic data first. For a planned rotation, verify a reviewed release with the replacement and check the published fingerprint before retiring the old identity. For suspected compromise, stop releases immediately, revoke the affected API key or contact Apple about [Developer ID revocation](https://developer.apple.com/developer-id/), assess affected downloads and replace credentials before resuming. Keep previous public receipts for comparison.
 
 Verify the release workflow and Build have the same committed source and that the Build is the latest successful one on `master`. Approve only that revision. The protected job signs the app and CLI for each CPU using an isolated keychain, a trusted timestamp and hardened runtime. It submits each pair to Apple, requires acceptance and [staples the app](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow). The standalone CLI relies on an online ticket check.
 
@@ -124,7 +139,9 @@ For each CPU, the signer extracts the finished app ZIP and validates its ticket.
 
 Build rehearses the disk layout using a temporary image and an ad-hoc app, without Apple credentials. The release qualification jobs independently assess each signed DMG with Gatekeeper and mount it read-only. They compare the mounted app's files and signing identity with the app ZIP, validate its ticket and check Gatekeeper before detaching. The existing LaunchServices, frontend session, signature and CLI checks run on macOS 15 Intel and on macOS 26 and 15 Apple Silicon.
 
-Linux publication checks each schema 4 release manifest against the original Build manifest, including executable hashes, architecture, bundle metadata and final checksums. The `disk_image` record includes the image identity, Apple submission and hashes of the stapled DMG and corresponding app ZIP. All four Apple submission IDs must be distinct and use one signing team. Both ZIPs and the DMG appear in each Mac checksum file. The Build inventory remains unchanged.
+Starting in 2.6.10, Linux checks each schema 5 Mac release manifest against the original Build manifest. The `input_sha256` record binds both native ZIPs to the Build. The `certificate_sha256` value comes from the public leaf certificate on the signed app, CLI and disk image. The qualification Macs independently read those identities again. The `disk_image` record binds the stapled image to the app ZIP. All four Apple submission IDs must be distinct and use one team and certificate. Native Build manifests keep their original format.
+
+The ZIP inventory permits one executable, its bundle resources and signature, and the app ticket in the final archive. The CLI ships separately. New nested helpers or frameworks require explicit inside-out signing and independent verification before extending this inventory. Recursive signature checks are for verification only. Apple explains [why the enclosed app is stapled before building the download ZIP](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow).
 
 For a failed qualification job, rerun just that job and its dependents to preserve the original signed bytes. To finish a draft or resume interrupted uploads, dispatch on the same `master` revision with the original **Build run ID** and **signed artifact ID** from the protected release run. The artifact name starts with `onetagger-signed-` followed by the Build run ID. Recovery verifies the producing workflow and source, skips signing, then rechecks the exact downloads. Do not substitute new timestamped signatures for assets already in a draft. If the signed artifact has expired, inspect the reserved tag and draft manually before proceeding.
 
