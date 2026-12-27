@@ -4,6 +4,7 @@ use reqwest::blocking::Client;
 use scraper::{Html, Selector, ElementRef};
 use chrono::NaiveDate;
 use regex::Regex;
+use std::sync::LazyLock;
 use std::time::Duration;
 use anyhow::Error;
 use onetagger_tagger::{Track, AutotaggerSource, AudioFileInfo, TaggerConfig, MatchingUtils, TrackNumber, AutotaggerSourceBuilder, PlatformInfo, supported_tags, TrackMatch};
@@ -11,10 +12,20 @@ use onetagger_tagger::{Track, AutotaggerSource, AudioFileInfo, TaggerConfig, Mat
 
 static COOLDOWN: ProviderCooldown = ProviderCooldown::new();
 static REQUESTS: ProviderRequests = ProviderRequests::new(&COOLDOWN);
+static RELEASE_ID: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"/([0-9]+(?:-[0-9]+)?)/?$").unwrap());
+static DURATION_SUFFIX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r" - \((\d+:\d\d)\) ?$").unwrap());
 
 pub struct JunoDownload {
     client: Client,
     slowdown: u16,
+}
+
+impl Default for JunoDownload {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl JunoDownload {
@@ -77,23 +88,26 @@ impl JunoDownload {
         let title_elem = elem.select(&selector).next()?;
         let title = title_elem.text().collect::<Vec<_>>().join(" ");
         let url = title_elem.value().attr("href")?;
-        let mut release_id = url.split("/").collect::<Vec<&str>>();
-        release_id.pop();
-        let release_id = release_id.last().unwrap().to_string();
+        // A link may end with the ID itself, a trailing slash or a query containing more slashes.
+        let path = url.split(['?', '#']).next()?;
+        if !path.starts_with('/') || path.starts_with("//") {
+            return None;
+        }
+        let release_id = RELEASE_ID.captures(path)?.get(1)?.as_str();
         // Label
         selector = Selector::parse("a.juno-label").unwrap();
         let label = elem.select(&selector).next()?.text().collect::<Vec<_>>().join(" ");
         // Info text
         selector = Selector::parse("div.col.text-right div.text-sm").unwrap();
-        let mut info_text = elem.select(&selector).next()?.text().collect::<Vec<_>>();
+        let info_text = elem.select(&selector).next()?.text().collect::<Vec<_>>();
         // Date, genres, catalog number
-        let mut catalog_number = None;
-        if info_text.len() == 3 {
-            catalog_number = Some(info_text[0].to_string());
-            info_text = info_text[1..].to_vec();
-        }
-        let release_date = NaiveDate::parse_from_str(info_text[0], "%d %b %y").ok()?;
-        let genres: Vec<String> = info_text[1].split("/").map(|g| g.to_string()).collect();
+        let (catalog_number, date, genre) = match info_text.as_slice() {
+            [catalog, date, genre] => (Some(catalog.to_string()), date, genre),
+            [date, genre, ..] => (None, date, genre),
+            _ => return None,
+        };
+        let release_date = NaiveDate::parse_from_str(date, "%d %b %y").ok()?;
+        let genres: Vec<String> = genre.split('/').map(String::from).collect();
         // Album art
         selector = Selector::parse("img.li-img").unwrap();
         let image_elem = elem.select(&selector).next()?;
@@ -111,17 +125,16 @@ impl JunoDownload {
         let track_total = elem.select(&track_selector).count() as u16;
         for (track_index, track_elem) in elem.select(&track_selector).enumerate() {
             let text = track_elem.text().collect::<Vec<_>>();
-            if let Some(full) = text.get(0) {
+            if let Some(full) = text.first() {
                 let full = full.replace("\u{a0}", " ");
-                // Duration
-                let re = Regex::new(r" - \((\d+:\d\d)\) ?$").unwrap();
-                let duration = if let Some(captures) = re.captures(&full) {
-                    if let Some(m) = captures.get(1) {
-                        MatchingUtils::parse_duration(m.as_str()).unwrap_or(Duration::ZERO)
-                    } else { Duration::ZERO }
-                } else { Duration::ZERO };
-                //  Remove duration
-                let no_duration = re.replace(&full, "");
+                let (no_duration, duration) = match DURATION_SUFFIX.captures(&full) {
+                    Some(captures) => {
+                        let (suffix, [time]) = captures.extract();
+                        let duration = MatchingUtils::parse_duration(time).unwrap_or(Duration::ZERO);
+                        (&full[..full.len() - suffix.len()], duration)
+                    }
+                    None => (full.as_str(), Duration::ZERO),
+                };
                 // Check if title or artist - title
                 let split: Vec<&str> = no_duration.split(" - \"").collect();
                 let mut track_artists = vec![];
@@ -140,7 +153,7 @@ impl JunoDownload {
                     None
                 };
                 // Get artists for track
-                if track_artists.len() == 0 {
+                if track_artists.is_empty() {
                     track_artists = artists.clone();
                 }
                 // Generate track
@@ -159,8 +172,8 @@ impl JunoDownload {
                     url: format!("https://www.junodownload.com{}", url),
                     catalog_number: catalog_number.clone(),
                     other: vec![],
-                    release_id: Some(release_id.clone()),
-                    duration: duration.into(),
+                    release_id: Some(release_id.to_string()),
+                    duration,
                     track_number: Some(TrackNumber::Number((track_index + 1) as i32)),
                     track_total: Some(track_total),
                     thumbnail: Some(album_art_small.to_string()),
@@ -182,7 +195,7 @@ impl AutotaggerSource for JunoDownload {
         let query = format!("{} {}", info.artist()?, MatchingUtils::clean_title(info.title()?));
         debug!("Juno query: {query}");
         let tracks = self.search(&query)?;
-        Ok(MatchingUtils::match_track(&info, &tracks, &config, true))
+        Ok(MatchingUtils::match_track(info, &tracks, config, true))
     }
 
     fn extend_track(&mut self, _track: &mut Track, _config: &TaggerConfig) -> Result<(), Error> {
@@ -218,5 +231,69 @@ impl AutotaggerSourceBuilder for JunoDownloadBuilder {
             requires_auth: false,
             supported_tags: supported_tags!(Title, Artist, AlbumArtist, Album, BPM, Genre, Label, ReleaseDate, AlbumArt, URL, CatalogNumber, ReleaseId, TrackNumber, TrackTotal, Duration)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn listing(url: &str, details: &str) -> Option<Vec<Track>> {
+        let html = Html::parse_fragment(&format!(
+            r#"<div class="juno-artist">Artist</div>
+            <a class="juno-title" href="{url}">Release</a>
+            <a class="juno-label">Label</a>
+            <div class="col text-right"><div class="text-sm">{details}</div></div>
+            <img class="li-img" src="/cover.jpg">
+            <div class="jd-listing-tracklist">
+                <div class="col">First - (3:07)</div>
+                <div class="col">Second</div>
+                <div class="col">Guest - "Third"&nbsp;-&nbsp;(12:01) </div>
+            </div>"#
+        ));
+        JunoDownload::new().parse_release(&html.root_element())
+    }
+
+    #[test]
+    fn incomplete_listing_fields_do_not_abort_the_search() {
+        assert!(listing("/release/123/", "01 Jan 24").is_none());
+        assert!(listing("", "01 Jan 24<br>House").is_none());
+    }
+
+    #[test]
+    fn id_comes_from_the_last_path_segment_without_query_or_fragment() {
+        for url in [
+            "/products/artist-title/1234567-02/",
+            "/products/artist-title/1234567-02",
+            "/products/artist-title/1234567-02?track=1",
+            "/products/artist-title/1234567-02/?back=/search/42/",
+            "/products/artist-title/1234567-02#track/3",
+        ] {
+            let tracks = listing(url, "01 Jan 24<br>House").unwrap();
+            assert_eq!(tracks[0].release_id.as_deref(), Some("1234567-02"), "{url}");
+            assert_eq!(tracks[0].url, format!("https://www.junodownload.com{url}"));
+        }
+        for url in [
+            "/", "   ", "//invalid/42/", "/release/", "/products/artist-title/", "/products/artist-title/?id=1",
+            "/products/slug/12-/", "/products/slug/-01/", "/products/slug/12-03x/",
+        ] {
+            assert!(listing(url, "01 Jan 24<br>House").is_none(), "{url}");
+        }
+    }
+
+    #[test]
+    fn duration_suffix_is_optional_and_applies_only_to_its_track() {
+        let tracks = listing("/release/123/", "ABC<br>01 Jan 24<br>House").unwrap();
+        assert_eq!(tracks.len(), 3);
+        assert_eq!(tracks[0].release_id.as_deref(), Some("123"));
+        assert_eq!(tracks[0].catalog_number.as_deref(), Some("ABC"));
+        assert_eq!(tracks[0].title, "First");
+        assert_eq!(tracks[0].duration, Duration::from_secs(187));
+        assert_eq!(tracks[1].title, "Second");
+        assert_eq!(tracks[1].duration, Duration::ZERO);
+        assert_eq!(tracks[1].artists, ["Artist"]);
+        assert_eq!(tracks[2].title, "Third");
+        assert_eq!(tracks[2].artists, ["Guest"]);
+        assert_eq!(tracks[2].duration, Duration::from_secs(721));
     }
 }

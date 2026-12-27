@@ -17,7 +17,7 @@ use crate::request_cache::RequestCache;
 
 pub mod lookup;
 
-const INVALID_ART: &'static str = "ab2d1d04-233d-4b08-8234-9782b34dcab8";
+const INVALID_ART: &str = "ab2d1d04-233d-4b08-8234-9782b34dcab8";
 
 
 static COOLDOWN: ProviderCooldown = ProviderCooldown::new();
@@ -63,7 +63,7 @@ impl Beatport {
     
     /// Extract next hydratation data from html
     fn get_next_data<T: DeserializeOwned>(&self, response: &str) -> Result<T, Error> {
-        let document = Html::parse_document(&response);
+        let document = Html::parse_document(response);
         let selector = Selector::parse("script#__NEXT_DATA__").unwrap();
         let script = document.select(&selector).next().ok_or(anyhow!("Missing __NEXT_DATA__"))?.text().collect::<String>();
         let value: Value = serde_json::from_str(&script)?;
@@ -128,7 +128,7 @@ impl Beatport {
     /// Fetch track using API
     pub fn track(&self, id: i64) -> Result<Option<BeatportTrack>, Error> {
         let token = self.update_token()?;
-        let response = self.client.get(&format!("https://api.beatport.com/v4/catalog/tracks/{}", id))
+        let response = self.client.get(format!("https://api.beatport.com/v4/catalog/tracks/{id}"))
             .bearer_auth(token)
             .send_paced(&REQUESTS, self.slowdown)?;
 
@@ -144,7 +144,7 @@ impl Beatport {
     pub fn release(&self, id: i64) -> Result<BeatportRelease, Error> {
         self.release_with(id, || {
             let token = self.update_token()?;
-            let response = self.client.get(&format!("https://api.beatport.com/v4/catalog/releases/{}", id))
+            let response = self.client.get(format!("https://api.beatport.com/v4/catalog/releases/{id}"))
                 .bearer_auth(token)
                 .send_paced(&REQUESTS, self.slowdown)?.error_for_status()?.json()?;
             Ok(response)
@@ -162,7 +162,7 @@ impl Beatport {
     /// Get tracks from release
     pub fn release_tracks(&self, id: i64) -> Result<Vec<BeatportTrack>, Error> {
         let token = self.update_token()?;
-        let response: BeatportPagination<BeatportTrack> = self.client.get(&format!("https://api.beatport.com/v4/catalog/releases/{}/tracks?per_page=200", id))
+        let response: BeatportPagination<BeatportTrack> = self.client.get(format!("https://api.beatport.com/v4/catalog/releases/{id}/tracks?per_page=200"))
             .bearer_auth(token)
             .send_paced(&REQUESTS, self.slowdown)?.json()?;
         Ok(response.results)
@@ -302,9 +302,9 @@ impl BeatportTrackResult {
                 true => self.mix_name,
                 false => None
             },
-            duration: Duration::from_millis(self.length.unwrap_or(0)).into(),
+            duration: Duration::from_millis(self.length.unwrap_or(0)),
             isrc: self.isrc,
-            thumbnail: self.release.map(|r| r.release_image_uri).flatten(),
+            thumbnail: self.release.and_then(|r| r.release_image_uri),
             genres: self.genre.map(|g| g.into_iter().map(|g| g.genre_name).collect()).unwrap_or(vec![]),
             ..Default::default()
         }
@@ -338,14 +338,14 @@ impl BeatportTrack {
             ],
             track_id: Some(self.id.to_string()),
             release_id: Some(self.release.id.to_string()),
-            duration: Duration::from_millis(self.length_ms.unwrap_or(0)).into(),
+            duration: Duration::from_millis(self.length_ms.unwrap_or(0)),
             remixers: self.remixers.into_iter().map(|r| r.name).collect(),
             track_number: self.number.map(|n| TrackNumber::Number(n as i32)),
             isrc: self.isrc,
-            release_year: self.new_release_date.as_ref().map(|d| d.chars().take(4).collect::<String>().parse().ok()).flatten(),
-            publish_year: self.publish_date.as_ref().map(|d| d.chars().take(4).collect::<String>().parse().ok()).flatten(),
-            release_date: self.new_release_date.as_ref().map_or(None, |d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()),
-            publish_date: self.publish_date.as_ref().map_or(None, |d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()),
+            release_year: self.new_release_date.as_ref().and_then(|d| d.chars().take(4).collect::<String>().parse().ok()),
+            publish_year: self.publish_date.as_ref().and_then(|d| d.chars().take(4).collect::<String>().parse().ok()),
+            release_date: self.new_release_date.as_ref().and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()),
+            publish_date: self.publish_date.as_ref().and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()),
             thumbnail,
             ..Default::default()
         };
@@ -360,7 +360,7 @@ impl BeatportTrack {
 
     /// Get album art URL
     pub fn get_art(&self, art_resolution: u32) -> Option<String> {
-        if self.release.image.dynamic_uri.contains(&INVALID_ART) {
+        if self.release.image.dynamic_uri.contains(INVALID_ART) {
             return None;
         }
         let r = art_resolution.to_string();
@@ -377,7 +377,10 @@ impl Beatport {
         let mut output = vec![];
 
         // Fetch by ID
-        if let Some(id) = info.tags.get("BEATPORT_TRACK_ID").map(|t| t.first().map(|id| id.trim().replace("\0", "").parse().ok()).flatten()).flatten() {
+        if let Some(id) = info.tags.get("BEATPORT_TRACK_ID")
+            .and_then(|values| values.first())
+            .and_then(|id| id.trim().replace('\0', "").parse().ok())
+        {
             info!("Fetching by ID: {}", id);
             match self.track(id) {
                 Ok(Some(api_track)) => {
@@ -612,6 +615,19 @@ mod search_tests {
             duration: None, track_number: None, tagged: FileTaggedStatus::Untagged, tags: Default::default(),
         };
         (builder.source(), info, config)
+    }
+
+    #[test]
+    fn search_metadata_preserves_duration_and_optional_thumbnail() {
+        for image in [None, Some("cover.jpg")] {
+            let result: BeatportTrackResult = serde_json::from_value(json!({
+                "track_id": 123, "track_name": "Track", "length": 3145,
+                "release": {"release_id": 456, "release_image_uri": image}
+            })).unwrap();
+            let track = result.to_track(true);
+            assert_eq!(track.duration, Duration::from_millis(3145));
+            assert_eq!(track.thumbnail.as_deref(), image);
+        }
     }
 
     #[test]
