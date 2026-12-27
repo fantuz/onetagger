@@ -1,10 +1,8 @@
-"""Decode OneTagger's two base64 transport values in the private signing folder."""
+"""Validate the release credential formats in memory without writing or logging them."""
 
 import base64
 import binascii
 import os
-from pathlib import Path
-import sys
 
 
 def decode(value, name):
@@ -17,9 +15,9 @@ def decode(value, name):
     return decoded
 
 
-def stage(directory, p12_value, p8_value):
+def validate(p12_value, p8_value):
     # Reject the wrong transport, double encoding and swapped inputs before
-    # creating either file. security import and notarytool validate the keys.
+    # importing either credential. Apple tools validate the actual keys.
     p12 = decode(p12_value, "APPLE_CERTIFICATE_P12")
     pem = decode(p8_value, "APPLE_API_KEY_P8")
     lines = pem.splitlines()
@@ -34,11 +32,7 @@ def stage(directory, p12_value, p8_value):
         raise ValueError("Invalid PEM body") from None
     if not decode(body, "PEM body").startswith(b"\x30"):
         raise ValueError("Expected a PKCS#8 key")
-    for name, data in (("identity.p12", p12), ("notary.p8", pem)):
-        with (directory / name).open("xb") as output:
-            output.write(data)
 
 
 if __name__ == "__main__":
-    os.umask(0o077)
-    stage(Path(sys.argv[1]), os.environ["APPLE_CERTIFICATE_P12"], os.environ["APPLE_API_KEY_P8"])
+    validate(os.environ["APPLE_CERTIFICATE_P12"], os.environ["APPLE_API_KEY_P8"])

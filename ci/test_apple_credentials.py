@@ -5,10 +5,9 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import tempfile
 import unittest
 
-from apple_credentials import stage
+from apple_credentials import validate
 
 
 def encode(value):
@@ -34,14 +33,8 @@ class CredentialTests(unittest.TestCase):
         self.assertNotIn("secrets.APPLE_", before + after)
         self.assertLess(job.index("--preflight"), job.index("secrets.APPLE_"))
 
-    def test_base64_files_are_restored_exactly_once(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            stage(root, encode(CONTAINER), encode(PEM) + "\n")
-            self.assertEqual((root / "identity.p12").read_bytes(), CONTAINER)
-            self.assertEqual((root / "notary.p8").read_bytes(), PEM)
-            with self.assertRaises(FileExistsError):
-                stage(root, encode(CONTAINER), encode(PEM))
+    def test_base64_transport_passes_without_returning_any_key_material(self):
+        self.assertIsNone(validate(encode(CONTAINER), encode(PEM) + "\n"))
 
     def test_reject_malformed_raw_swapped_and_double_encoded_values_without_writing(self):
         for p12, p8 in (("", encode(PEM)), ("%%%", encode(PEM)), (encode(PEM), encode(CONTAINER)),
@@ -49,12 +42,10 @@ class CredentialTests(unittest.TestCase):
                         (encode(CONTAINER), encode(encode(PEM).encode())),
                         (encode(CONTAINER), encode(PEM.replace(b"MHN", b"!?!"))),
                         (encode(CONTAINER), encode(PEM.replace(b"MHN", b"YWJ")))):
-            with self.subTest(), tempfile.TemporaryDirectory() as folder:
-                root = Path(folder)
+            with self.subTest():
                 with self.assertRaises(ValueError) as error:
-                    stage(root, p12, p8)
+                    validate(p12, p8)
                 self.assertNotIn("synthetic", str(error.exception))
-                self.assertEqual(list(root.iterdir()), [])
 
     @unittest.skipUnless(shutil.which("bash"), "Bash required for the keychain harness")
     def test_private_directory_and_keychain_cleanup(self):
@@ -74,7 +65,6 @@ git() { echo "$RELEASE_SHA"; }
 private_env() { ! env | grep -qE '^APPLE_(CERTIFICATE|API_)'; }
 python3() {
     if [[ $1 == ci/apple_credentials.py ]]; then
-        touch "$2/identity.p12" "$2/notary.p8"
         [[ $FAIL != decode ]] || return 41
     else
         [[ $1 == ci/notarize_macos.py && -f "$APPLE_KEYCHAIN" ]]
@@ -85,6 +75,7 @@ python3() {
 curl() { touch "$private/issuer.cer"; }
 shasum() { cat >/dev/null; }
 openssl() { echo fixture; }
+base64() { [[ $1 == -D ]] && cat; }
 security() {
     private_env || return 96
     case "$1" in
@@ -95,7 +86,10 @@ security() {
         delete-keychain) rm "$APPLE_KEYCHAIN"; touch "$RUNNER_TEMP/deleted" ;;
     esac
 }
-xcrun() { [[ $FAIL != notary ]] || return 44; }
+xcrun() {
+    [[ "$*" == *"--key /dev/stdin "* && "$(cat)" == key ]] || return 98
+    [[ $FAIL != notary ]] || return 44
+}
 (source ci/apple-keychain.sh python3 ci/notarize_macos.py)
 status=$?
 if [[ -f "$RUNNER_TEMP/deleted" ]]; then echo deleted; rm "$RUNNER_TEMP/deleted"; fi

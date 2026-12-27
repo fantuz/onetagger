@@ -27,7 +27,7 @@ cleanup() {
     if [[ -e "$APPLE_KEYCHAIN" ]]; then
         security delete-keychain "$APPLE_KEYCHAIN" >/dev/null 2>&1 || status=1
     fi
-    rm -f "$private/identity.p12" "$private/issuer.cer" "$private/notary.p8" "$APPLE_KEYCHAIN" || status=1
+    rm -f "$private/identity.p12" "$private/issuer.cer" "$APPLE_KEYCHAIN" || status=1
     rmdir "$private" || status=1
     exit "$status"
 }
@@ -36,8 +36,7 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 APPLE_CERTIFICATE_P12="$APPLE_CERTIFICATE_P12" APPLE_API_KEY_P8="$APPLE_API_KEY_P8" \
-    python3 ci/apple_credentials.py "$private"
-unset APPLE_CERTIFICATE_P12 APPLE_API_KEY_P8
+    python3 ci/apple_credentials.py
 
 # Pin the public G2 intermediate. Never alter system trust settings.
 curl --fail --silent --show-error --max-time 45 --retry 2 \
@@ -49,6 +48,9 @@ security create-keychain -p "$password" "$APPLE_KEYCHAIN"
 security set-keychain-settings -lut 13200 "$APPLE_KEYCHAIN"
 security unlock-keychain -p "$password" "$APPLE_KEYCHAIN"
 security import "$private/issuer.cer" -k "$APPLE_KEYCHAIN"
+# The P12 stays password-encrypted until security imports it.
+printf '%s' "$APPLE_CERTIFICATE_P12" | base64 -D > "$private/identity.p12"
+unset APPLE_CERTIFICATE_P12
 security import "$private/identity.p12" -P "$APPLE_CERTIFICATE_PASSWORD" -k "$APPLE_KEYCHAIN" -T /usr/bin/codesign
 unset APPLE_CERTIFICATE_PASSWORD
 rm -f "$private/identity.p12"
@@ -62,10 +64,11 @@ security find-identity -v -p codesigning "$APPLE_KEYCHAIN" |
     exit 1
 }
 
-xcrun notarytool store-credentials onetagger-notary --keychain "$APPLE_KEYCHAIN" \
-        --key "$private/notary.p8" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER"
-rm -f "$private/notary.p8"
-unset APPLE_API_ISSUER APPLE_API_KEY_ID
+# Only the encrypted keychain persists for the submission. Never create a PEM file.
+printf '%s' "$APPLE_API_KEY_P8" | base64 -D |
+    xcrun notarytool store-credentials onetagger-notary --keychain "$APPLE_KEYCHAIN" \
+        --key /dev/stdin --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER"
+unset APPLE_API_KEY_P8 APPLE_API_ISSUER APPLE_API_KEY_ID
 
 # The credential directory stays private. App resources and signatures must
 # also be readable by other users of a shared /Applications installation.

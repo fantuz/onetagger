@@ -167,6 +167,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Exercise notarytool input with a disposable key and no Apple connection
+        if: runner.os == 'macOS'
+        run: bash ci/rehearse_notary_input.sh
       - name: Set the macOS release deployment target
         if: runner.os == 'macOS'
         env:
