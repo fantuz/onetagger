@@ -415,6 +415,10 @@ jobs:
           (cd dist && shasum -a 256 --check SHA256SUMS-macos-arm64.txt)
           python3 ci/smoke_macos_package.py --arch arm64 --app-archive dist/OneTagger-macos-arm64.zip \
             --cli-archive dist/OneTagger-macos-arm64-cli.zip
+      # No identity or Apple service is involved: stand-in tools for the whole
+      # step, then the real macOS base64, od, awk, openssl and security for its helpers.
+      - name: Test the release keychain step and its helpers on this Mac
+        run: python3 -m unittest discover -s ci -p 'test_apple_keychain.py' -v
 
   release-assets:
     name: Validate release assets
