@@ -35,10 +35,12 @@ class CredentialTests(unittest.TestCase):
 
     def test_base64_transport_passes_without_returning_any_key_material(self):
         self.assertIsNone(validate(encode(CONTAINER), encode(PEM) + "\n"))
+        self.assertIsNone(validate(encode(CONTAINER), PEM.decode().rstrip()))
+        self.assertIsNone(validate(encode(CONTAINER), PEM.decode().replace("\n", "\r\n")))
 
-    def test_reject_malformed_raw_swapped_and_double_encoded_values_without_writing(self):
+    def test_reject_malformed_swapped_and_double_encoded_values_without_writing(self):
         for p12, p8 in (("", encode(PEM)), ("%%%", encode(PEM)), (encode(PEM), encode(CONTAINER)),
-                        (encode(CONTAINER), PEM.decode()), (encode(CONTAINER), encode(PEM + PEM)),
+                        (encode(CONTAINER), (PEM + PEM).decode()), (encode(CONTAINER), encode(PEM + PEM)),
                         (encode(CONTAINER), encode(encode(PEM).encode())),
                         (encode(CONTAINER), encode(PEM.replace(b"MHN", b"!?!"))),
                         (encode(CONTAINER), encode(PEM.replace(b"MHN", b"YWJ")))):
@@ -58,7 +60,8 @@ trap 'rmdir "$RUNNER_TEMP"' EXIT
 export GITHUB_ACTIONS=true GITHUB_REPOSITORY=fantuz/onetagger GITHUB_REF="refs/tags/v$(cat VERSION)" GITHUB_REF_PROTECTED=true
 export GITHUB_EVENT_NAME=push RELEASE_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 export GITHUB_SHA=$RELEASE_SHA APPLE_SIGN_ID=$RELEASE_SHA APPLE_TEAM_ID=A012345678
-export APPLE_CERTIFICATE_PASSWORD=fixture APPLE_CERTIFICATE_P12=container APPLE_API_KEY_P8=key
+export APPLE_CERTIFICATE_PASSWORD=fixture APPLE_CERTIFICATE_P12=0container
+export APPLE_API_KEY_P8=$'-----BEGIN PRIVATE KEY-----\nfixture\n-----END PRIVATE KEY-----'
 export APPLE_API_KEY_ID=id APPLE_API_ISSUER=issuer
 uname() { echo Darwin; }
 git() { echo "$RELEASE_SHA"; }
@@ -74,7 +77,12 @@ python3() {
 }
 curl() { touch "$private/issuer.cer"; }
 shasum() { cat >/dev/null; }
-openssl() { if [[ $1 == pkey ]]; then [[ $(cat "$5") == key ]]; else echo fixture; fi; }
+openssl() {
+    if [[ $1 != pkey ]]; then echo fixture
+    elif [[ $2 == -noout ]]; then cat >/dev/null
+    else grep -q '^fixture$' "$5"
+    fi
+}
 hdiutil() {
     case "$1" in
         create) cat >/dev/null; [[ "$*" == *"-encryption AES-256 -stdinpass"* ]] || return 90; touch "$image" ;;
@@ -90,14 +98,18 @@ security() {
     case "$1" in
         create-keychain) touch "$APPLE_KEYCHAIN" ;;
         import) [[ $FAIL != import ]] || return 43 ;;
-        list-keychains) return 97 ;;
+        list-keychains)
+            if [[ $FAIL == snapshot && $# == 3 ]]; then return 97; fi
+            if [[ $# == 3 ]]; then echo '    "/fixture/search path"'
+            elif [[ ${!#} != '/fixture/search path' ]]; then return 98
+            fi ;;
         find-identity) echo "1) $RELEASE_SHA \"Developer ID Application: Fixture\"" ;;
         delete-keychain) rm "$APPLE_KEYCHAIN"; touch "$RUNNER_TEMP/deleted" ;;
     esac
 }
 xcrun() {
     [[ "$*" == *"--key $volume/AuthKey.p8 "* && "$*" != *"--no-validate"* ]] || return 98
-    [[ "$(cat "$volume/AuthKey.p8")" == key ]] || return 99
+    grep -q '^fixture$' "$volume/AuthKey.p8" || return 99
     [[ $FAIL != notary ]] || return 44
 }
 (source ci/apple-keychain.sh python3 ci/notarize_macos.py)
@@ -107,7 +119,7 @@ if [[ -f "$RUNNER_TEMP/deleted" ]]; then echo deleted; rm "$RUNNER_TEMP/deleted"
 exit "$status"
 '''
         for point, status in (("ok", 0), ("decode", 41), ("sign", 42), ("import", 43), ("notary", 44),
-                              ("attach", 45), ("mount", 1)):
+                              ("attach", 45), ("mount", 1), ("snapshot", 1)):
             with self.subTest(point=point):
                 env = {k: v for k, v in os.environ.items() if k in ("PATH", "TEMP", "TMP", "SYSTEMROOT")}
                 result = subprocess.run(["bash", "-c", harness], env={**env, "FAIL": point},

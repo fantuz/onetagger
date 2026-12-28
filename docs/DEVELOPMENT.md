@@ -115,16 +115,22 @@ Build and Homebrew use ad hoc signatures. Only the protected release handles cre
 
 A [Developer ID Application certificate](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/) belongs to the team. The team can sign several bundle identifiers with one identity. OneTagger uses its own key pair to isolate replacement and revocation. Authentication to Apple's notary service uses a separate App Store Connect API key.
 
+The certificate used by v2.6.9 belongs to team `Z5RR42UDV5` and has SHA-256 fingerprint `67BDBEEB9D4F54DE5A4380FDE86F5FDDF6C24E4BD730F35CD2F7F4683B3971A8`. It expires on 23 January 2028. Before signing a new release after expiry, replace `APPLE_CERTIFICATE_P12`, `APPLE_CERTIFICATE_PASSWORD` and `APPLE_SIGN_ID` together. [Apple explains the effect of expiry and revocation](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/). Apple allows up to five Developer ID Application certificates per team. Keep the previous identity valid for existing releases unless it has been compromised.
+
 | Protected value | Format and purpose |
 | --- | --- |
 | `APPLE_CERTIFICATE_P12` | Base64 of the binary password-protected PKCS#12 export containing the Developer ID certificate and private key |
 | `APPLE_CERTIFICATE_PASSWORD` | Password for that export |
 | `APPLE_SIGN_ID` | 40 hexadecimal characters identifying the certificate in the temporary keychain |
 | `APPLE_TEAM_ID` | Ten-character Apple signing team identifier |
-| `APPLE_API_KEY_P8` | Base64 of the entire original PEM file, including its PRIVATE KEY delimiters and newlines |
+| `APPLE_API_KEY_P8` | The original PKCS#8 PEM text, or Base64 of the entire `.p8` file including the delimiters |
 | `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` | App Store Connect key ID and issuer UUID for that file |
 
-Encode both files exactly once. A raw PEM value here fails validation. The encrypted P12 is imported from a private temporary directory. The Apple tool requires a regular input file. The workflow creates a private, randomly encrypted disk image and verifies its mount before writing the decoded API key there. After the keychain import it removes the file, detaches the volume and discards the image. Mac builds exercise the same path offline with a disposable key and `--no-validate`. The protected run requires actual Apple validation. The signing step passes the keychain explicitly to the signing tools and removes it and loose files on completion, errors and handled interruption. Never put keys, passwords or the keychain in the repository, artifacts, logs or caches.
+Keep the existing Base64 secrets. For a replacement API key, either paste its complete PEM text into the protected environment or Base64-encode the file once. The signing step checks both formats and parses the key with OpenSSL before connecting to Apple or creating a keychain. Invalid, swapped or double-encoded values stop the run without logging them.
+
+The encrypted P12 is imported from a private temporary directory. The temporary keychain comes first in the search list so the intermediate certificate can be found. On success, error or handled interruption the script restores the list, then removes its keychain. `ci/test_apple_keychain.py` tests the whole step with disposable inputs and exercises the real macOS helpers on a hosted Mac.
+
+The Apple tool requires a regular input file. The workflow creates a private, randomly encrypted disk image and verifies its mount before writing the decoded API key there. After the keychain import it removes the file, detaches the volume and discards the image. Mac builds exercise the same path offline with a disposable key and `--no-validate`. The protected run requires actual Apple validation. Signing tools also receive the explicit keychain path. Never put keys, passwords or the keychain in the repository, artifacts, logs or caches.
 
 Before expiry, prepare a replacement identity and check its team, validity and fingerprint. Update the protected P12, password and fingerprint together while releases are paused. Rotate API credentials independently as a matching key, ID and issuer. Run the offline tests with synthetic data first. For a planned rotation, verify a reviewed release with the replacement and check the published fingerprint before retiring the old identity. For suspected compromise, stop releases immediately, revoke the affected API key or contact Apple about [Developer ID revocation](https://developer.apple.com/developer-id/), assess affected downloads and replace credentials before resuming. Keep previous public receipts for comparison.
 
