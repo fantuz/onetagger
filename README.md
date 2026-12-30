@@ -4,7 +4,7 @@
 <h1 align='center'>The ultimate cross-platform tagger for DJs</h1>
 
 <h3 align='center'><b>
-<a href='#installing'>Downloads</a> · <a href='CHANGELOG.md'>Release notes</a> · <a href='#building'>Build from source</a> · <a href='https://onetagger.github.io/'>Upstream tutorials</a> · <a href='#support'>Support</a>
+<a href='#installing'>Downloads</a> · <a href='CHANGELOG.md'>Release notes</a> · <a href='#building'>Build from source</a> · <a href='https://fantuz.github.io/onetagger/'>Guide</a> · <a href='https://onetagger.github.io/'>Upstream tutorials</a> · <a href='#support'>Support</a>
 </b></h3>
 
 <!-- project-badges:start -->
@@ -29,6 +29,7 @@
   <a href="#installing"><img src="https://img.shields.io/badge/Windows-x64-0078d4" alt="Windows x64 packages" height="20"></a>
   <a href="#installing"><img src="https://img.shields.io/badge/macOS-Apple%20Silicon%20ARM64%20%7C%20Intel%20x86--64-333333" alt="macOS packages for Apple Silicon ARM64 and Intel x86-64" height="20"></a>
   <a href="#installing"><img src="https://img.shields.io/badge/Linux-x86--64-6e5719" alt="Linux x86-64 packages" height="20"></a>
+  <a href="#first-launch-on-macos"><img src="https://img.shields.io/badge/macOS%20release-Developer%20ID%20%2B%20notarized-333333?logo=apple" alt="The macOS release app and CLI are Developer ID signed and notarized by Apple" height="20"></a>
   <a href="#macos-intel-or-apple-silicon"><img src="https://img.shields.io/badge/Homebrew-source%20install-FBB040?logo=homebrew" alt="Install the macOS app and CLI with Homebrew" height="20"></a>
   <br>
   <!-- Application components and integration -->
@@ -238,6 +239,8 @@ Run both tools on the same computer. OneTagger writes the audio-file tags; the b
 ## Preview and tutorials
 
 https://user-images.githubusercontent.com/15169286/193469224-cbf3af71-f6d7-4ecd-bdbf-5a1dca2d99c8.mp4
+
+The [OneTagger guide](https://fantuz.github.io/onetagger/) for this fork covers finding the right remix, identifying an unfamiliar track, choosing a catalogue, adding personal tags and bringing the results into rekordbox Migration Helper. It is a static page: tag edits happen in the installed application.
 
 Visit the [upstream website](https://onetagger.github.io/) for tutorials and feature guides. The video shows the upstream interface; use this fork's release links above for maintained downloads.
 

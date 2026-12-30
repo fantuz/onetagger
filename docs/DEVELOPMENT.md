@@ -144,6 +144,10 @@ Build artifact downloads require a GitHub login and expire after 14 days. Publis
 
 Downloads, build badges, update checks, and support links point to `fantuz/onetagger`. The original project website is labeled as upstream documentation. Original author credits and donation destinations remain intact. SongRec dependencies and the custom-platform catalog still point to their upstream repositories intentionally.
 
+The [OneTagger guide](https://fantuz.github.io/onetagger/) is served by GitHub Pages from `index.html` on the `gh-pages` branch. Changes to `master` do not update it. It links to the README's `#installing` and `#identify-and-check-a-local-audio-file` headings, `docs/ONETAGGER-RESULTS.md`, `docs/SAFETY.md`, `docs/provider-api-capabilities.md` and the latest release page. `ci/test_readme_links.py` keeps those README headings and every local README link and badge target in place. When release packaging or the handoff format changes, review the guide on `gh-pages` too.
+
+README badges must state only what the repository or its latest release backs. Workflow badges follow `master`. The **macOS release** badge says the latest release is Developer ID signed and notarized; keep it only while the published Mac downloads are.
+
 ### Homebrew packaging
 
 The repository is also a Homebrew tap. The formula builds the frontend and both executables from a published tag and its full Git commit. A version bump leaves the formula on the previous public source until the new release is available. The installed app lives at `$(brew --prefix fantuz/onetagger/onetagger)/libexec/OneTagger.app`. Homebrew signs and verifies it after installation.
