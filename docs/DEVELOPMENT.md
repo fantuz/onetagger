@@ -26,7 +26,7 @@ cargo clippy --workspace --all-targets --locked
 cargo build --workspace --release --locked
 ```
 
-The Build workflow first runs `cargo metadata --locked --format-version 1` in the frontend job to catch inconsistent Rust lockfiles before starting native builds. It then runs the checks above on Ubuntu 24.04 x64, Windows Server 2022 x64, macOS 15 Intel, and macOS 26 ARM64. Browser UI tests run alongside the native matrix using the same frontend artifact. `Required checks` fails unless the frontend, browser UI tests, localized workflows, release assets and every platform pass. Configure that check as required in the repository ruleset before merging.
+The Build workflow first runs `cargo metadata --locked --format-version 1` in the frontend job to catch inconsistent Rust lockfiles before starting native builds. It then runs the checks above on Ubuntu 24.04 x64, Windows Server 2022 x64, macOS 15 Intel, and macOS 26 ARM64. Browser UI tests run alongside the native matrix using the same frontend artifact. `Required checks` fails unless the frontend, browser UI tests, localized workflows, release assets and every platform pass. Draft pull requests run only the Linux and Windows parts, as described below. Configure that check as required in the repository ruleset before merging.
 
 The ARM Build job also runs the production scheduler tests and benchmarks before the full Rust suite, retaining the same assertions and 30-day reports. Linux, Windows and Intel macOS keep their separate **Provider pipeline** jobs. This shares one free hosted ARM allocation between scheduler validation and packaging; it does not guarantee runner availability. ARM scheduler coverage moves from macOS 15 to the native Build job's macOS 26 image. See [provider scheduling validation](provider-pipeline.md#github-validation) for report locations.
 
@@ -36,9 +36,16 @@ Clippy runs across the workspace. Existing style warnings are visible but are no
 
 ### Draft pull requests
 
-Draft pull requests use no runners. **Build**, **Dependency security**, **Homebrew**, **Provider pipeline** and **Engineering guidance** run on the `opened`, `synchronize`, `reopened` and `ready_for_review` pull request events and skip every job while the pull request is a draft, `Required checks` included. Mark the pull request **Ready for review** to run CI on its current head. Later pushes to a ready pull request run it again. Converting a ready pull request back to draft does not cancel a run already in progress.
+Draft pull requests run on Linux and Windows x86-64 hosted runners only. They never request a macOS runner or an ARM runner or target.
 
-GitHub reports a skipped job as successful, and it does not merge a draft. After marking a pull request ready, wait for the new run's `Required checks` result before merging: until that run reports, the draft run's skipped gate may still be the latest result for the commit. Pushes to `master`, manual runs, the release workflow and the closed pull request cache cleanup are unchanged. `ci/test_workflow_drafts.py` checks every workflow with a `pull_request` trigger.
+- **Build** runs the frontend, browser UI tests, localized workflows and the Linux x64 and Windows x64 native jobs. The frontend job passes the native matrix through `ci/draft_platforms.py`, which leaves out macOS Intel and macOS ARM64 for a draft. **Open the Apple Silicon release on macOS 15** and **Validate release assets**, which needs all four native artifacts, are skipped. `Required checks` passes only when every Linux and Windows job passed and those two were skipped. Its summary notes the missing platforms.
+- **Provider pipeline** selects its scheduler platforms in a small Linux job the same way, so a draft runs Linux and Windows without the macOS 15 Intel job.
+- **Homebrew** builds only on an Intel Mac, so its job is skipped for a draft.
+- **Dependency security** and **Engineering guidance** run on Linux and behave as before.
+
+Marking the pull request **Ready for review** reruns Build, Provider pipeline and Homebrew with every platform, as do later pushes to a ready pull request. Pushes to `master`, manual runs and the release workflow always use every platform. Converting a ready pull request back to draft does not cancel a run already in progress.
+
+A draft's `Required checks` success covers Linux and Windows only, and GitHub does not merge a draft. After marking a pull request ready, wait for the new run's `Required checks` result before merging: until that run reports, the draft run's result may still be the latest for the commit. `ci/test_workflow_drafts.py` checks that no workflow with a `pull_request` trigger can request a macOS or ARM runner for a draft, that ready pull requests keep every platform and how the gate treats the skipped jobs.
 
 ### Compilation caches and timing
 

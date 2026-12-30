@@ -1,7 +1,7 @@
 name: Provider pipeline
 on:
   pull_request:
-    # Draft pull requests use no runners. Marking one ready for review runs the checks.
+    # Draft pull requests run Linux and Windows x86-64 jobs only; ready for review runs everything.
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [master]
@@ -12,14 +12,33 @@ concurrency:
   group: provider-pipeline-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  plan:
+    name: Select platforms
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.platforms.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: ci/draft_platforms.py
+          sparse-checkout-cone-mode: false
+      # Draft pull requests never request the macOS runner.
+      - name: Select scheduler platforms
+        id: platforms
+        env:
+          DRAFT: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
+          # ARM runs inside the native Build job to share one hosted allocation.
+          PLATFORMS: '[{"os": "ubuntu-24.04"}, {"os": "windows-2022"}, {"os": "macos-15-intel"}]'
+        run: python3 ci/draft_platforms.py
+
   scheduler:
     name: Scheduler tests and benchmarks (${{ matrix.os }})
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: plan
     strategy:
       fail-fast: false
-      matrix:
-        # ARM runs inside the native Build job to share one hosted allocation.
-        os: [ubuntu-24.04, windows-2022, macos-15-intel]
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:

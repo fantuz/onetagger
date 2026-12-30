@@ -3,7 +3,7 @@ on:
   push:
     branches: [master]
   pull_request:
-    # Draft pull requests use no runners. Marking one ready for review runs the checks.
+    # Draft pull requests run Linux and Windows x86-64 jobs only; ready for review runs everything.
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 permissions:
@@ -18,15 +18,29 @@ env:
 jobs:
   frontend:
     name: Frontend
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
       test-homebrew: ${{ steps.tap.outputs.test }}
+      native: ${{ steps.platforms.outputs.matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
+      # Draft pull requests never request macOS or ARM runners: the native
+      # matrix leaves them out until the pull request is ready for review.
+      - name: Select native platforms
+        id: platforms
+        env:
+          DRAFT: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
+          PLATFORMS: >-
+            [
+            {"name": "Linux x64", "os": "ubuntu-24.04", "artifact": "linux-x64"},
+            {"name": "Windows x64", "os": "windows-2022", "artifact": "windows-x64"},
+            {"name": "macOS Intel", "os": "macos-15-intel", "artifact": "macos-intel", "arch": "x86_64", "minimum": "10.12"},
+            {"name": "macOS ARM64", "os": "macos-26", "artifact": "macos-arm64", "arch": "arm64", "minimum": "11.0"}
+            ]
+        run: python3 ci/draft_platforms.py
       - name: Select Homebrew packaging checks
         id: tap
         env:
@@ -145,24 +159,8 @@ jobs:
       CARGO_INCREMENTAL: '0'
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - name: Linux x64
-            os: ubuntu-24.04
-            artifact: linux-x64
-          - name: Windows x64
-            os: windows-2022
-            artifact: windows-x64
-          - name: macOS Intel
-            os: macos-15-intel
-            artifact: macos-intel
-            arch: x86_64
-            minimum: '10.12'
-          - name: macOS ARM64
-            os: macos-26
-            artifact: macos-arm64
-            arch: arm64
-            minimum: '11.0'
+      # Linux x64, Windows x64, macOS Intel and macOS ARM64; drafts get the first two.
+      matrix: ${{ fromJSON(needs.frontend.outputs.native) }}
     defaults:
       run:
         shell: bash
@@ -401,6 +399,7 @@ jobs:
 
   macos-compatibility:
     name: Open the Apple Silicon release on macOS 15
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     needs: build
     runs-on: macos-15
     timeout-minutes: 10
@@ -425,6 +424,8 @@ jobs:
 
   release-assets:
     name: Validate release assets
+    # Needs all four native artifacts, so it waits for the full run.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -445,16 +446,26 @@ jobs:
 
   checks:
     name: Required checks
-    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    if: always()
     needs: [frontend, ui, localization, build, macos-compatibility, release-assets]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every platform to pass
         env:
+          DRAFT: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
           FRONTEND: ${{ needs.frontend.result }}
           UI: ${{ needs.ui.result }}
           LOCALIZATION: ${{ needs.localization.result }}
           BUILD: ${{ needs.build.result }}
           MACOS_COMPATIBILITY: ${{ needs.macos-compatibility.result }}
           RELEASE_ASSETS: ${{ needs.release-assets.result }}
-        run: test "$FRONTEND" = success && test "$UI" = success && test "$LOCALIZATION" = success && test "$BUILD" = success && test "$MACOS_COMPATIBILITY" = success && test "$RELEASE_ASSETS" = success
+        run: |
+          # A draft runs Linux and Windows x86-64 only. The macOS check and the
+          # four-platform asset check must then be skipped, never failed.
+          full=success
+          if [[ "$DRAFT" == true ]]; then
+            full=skipped
+            echo 'Draft pull request: macOS and ARM jobs were not run. Mark it ready for review to run them.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          test "$FRONTEND" = success && test "$UI" = success && test "$LOCALIZATION" = success && test "$BUILD" = success &&
+            test "$MACOS_COMPATIBILITY" = "$full" && test "$RELEASE_ASSETS" = "$full"
