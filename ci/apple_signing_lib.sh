@@ -23,27 +23,24 @@ decode_p12() {
         signing_refuse 'APPLE_CERTIFICATE_P12 did not decode to a .p12 file. Store Base64 of the binary file.'
 }
 
-# decode_p8 VALUE OUTPUT
+# decode_p8 VALUE
+# Keep the PEM in the caller's unexported variable. Only store_notary_key
+# creates a file, after verifying that its encrypted volume is mounted.
 decode_p8() {
     local begin='-----BEGIN PRIVATE KEY-----' end='-----END PRIVATE KEY-----'
     if [[ $1 == "$begin"* ]]; then
-        # A raw PEM key. Decoding it as Base64 would only produce garbage.
-        # Write it unchanged, ending the last line if the secret did not.
-        if [[ $1 == *$'\n' ]]; then printf '%s' "$1" > "$2"; else printf '%s\n' "$1" > "$2"; fi
+        notary_pem=$1
     else
-        printf '%s' "$1" | base64 -D > "$2" 2>/dev/null ||
+        notary_pem=$(printf '%s' "$1" | base64 -D 2>/dev/null) ||
             signing_refuse 'APPLE_API_KEY_P8 must be the .p8 PEM text or Base64 of that file.' || return 1
     fi
-    # Require the two PEM boundary lines, in order. Line endings may be CRLF.
-    tr -d '\r' < "$2" | awk -v first="$begin" -v last="$end" '
-        $0 == first && !opened { opened = NR }
-        $0 == last && opened && NR > opened + 1 { closed = 1 }
-        END { exit !closed }' ||
-        signing_refuse 'APPLE_API_KEY_P8 is not a PEM private key. Store the .p8 text or Base64 of that file.' ||
-        return 1
-    # The text between the two lines must also parse as a private key.
-    openssl pkey -in "$2" -noout >/dev/null 2>&1 ||
-        signing_refuse 'APPLE_API_KEY_P8 has the PEM lines but does not hold a private key.'
+    # Normalize PEM text to LF for the Apple tool, regardless of transport.
+    notary_pem=${notary_pem//$'\r'/}
+    notary_pem=${notary_pem%$'\n'}
+    [[ $notary_pem == "$begin"*"$end" ]] ||
+        signing_refuse 'APPLE_API_KEY_P8 must contain a single PKCS#8 PEM key.' || return 1
+    printf '%s\n' "$notary_pem" | openssl pkey -noout -passin pass: >/dev/null 2>&1 ||
+        signing_refuse 'APPLE_API_KEY_P8 does not hold a valid private key.'
 }
 
 # The user's keychain search list, one path per line.
@@ -57,7 +54,9 @@ keychain_search_list() {
 keychain_search_list_prepend() {
     local entry entries
     entries=("$1")
-    keychain_search_list > "$2"
+    # A partial read must never replace a user's search list.
+    keychain_search_list > "$2.tmp" || return 1
+    mv "$2.tmp" "$2" || return 1
     while IFS= read -r entry; do
         [[ $entry == "$1" ]] || entries+=("$entry")
     done < "$2"

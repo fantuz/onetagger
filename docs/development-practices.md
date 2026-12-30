@@ -78,9 +78,10 @@ successful `master` Build, manifests, CLI and GUI digests and separate
 Homebrew pin PR. Record the OS and architecture for Windows installer
 checks and macOS builds. Label ad-hoc Mac checks as rehearsals. For a
 [Developer ID release](DEVELOPMENT.md#developer-id-and-notarization),
-verify the app and CLI submission and the separate disk image submission
-on each architecture. Check the app and image tickets and compare the
-mounted app with the ZIP before publication.
+verify the protected release tag and both native inputs. Check that the
+joined app and CLI match the tested slices before signing. Verify the app
+and CLI submission and the separate DMG submission. On each CPU check
+the app and image tickets and compare the mounted app with the ZIP.
 
 ## From a request to a review
 

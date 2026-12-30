@@ -1,5 +1,21 @@
 ## Unreleased (fantuz fork)
 
+## 2.6.10 — 2026-12-27
+
+One download now runs natively on both Apple Silicon and Intel Macs. There is no need to choose a processor, install Homebrew or use Rosetta.
+
+### Install OneTagger
+
+- **Most Mac users** can open `OneTagger-macos-universal.dmg`, drag **OneTagger.app** to **Applications** and eject the disk image. The universal app ZIP contains the same stapled app.
+- **Command-line users** can download `OneTagger-macos-universal-cli.zip`. The first launch may need internet access to check Apple's ticket.
+- **Updating a script?** Replace `macos-arm64` or `macos-intel` with `macos-universal` in the asset name. Check the downloaded file against `SHA256SUMS-macos-universal.txt`. Earlier releases retain their original files.
+
+### What changed behind the download
+
+- Each Mac architecture is built and tested natively. The release verifies all four original executable slices before signing. One app and CLI submission plus one DMG submission replace four Apple submissions.
+- The **App signing identity** link shows the public certificate fingerprint, hashes for both tested inputs and the finished downloads, and Apple's submission results. Signing requires a protected release tag and reviewer approval.
+- Windows and Linux packaging, tag editing, audio support and library formats are unchanged.
+
 ## 2.6.9 — 2026-12-24
 
 OneTagger 2.6.9 adds an easier Mac installation and improves how the editor handles Ogg files with existing artwork and custom DJ tags.

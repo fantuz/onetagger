@@ -12,10 +12,11 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = {
     "script": "ci/apple-keychain.sh", "library": "ci/apple_signing_lib.sh", "repository": "fantuz/onetagger",
-    "ref": "refs/heads/master", "signer": "python3",
-    "environment": {"GITHUB_EVENT_NAME": "workflow_run", "RELEASE_SHA": "c" * 40},
+    "ref": "refs/tags/v" + (ROOT / "VERSION").read_text().strip(), "signer": "python3",
+    "environment": {"GITHUB_EVENT_NAME": "push", "GITHUB_REF_PROTECTED": "true", "RELEASE_SHA": "c" * 40},
     "arguments": ["python3", "ci/notarize_macos.py", "release artifacts", "signed artifacts"],
-    "refused": [{"GITHUB_REF": "refs/heads/feature"}, {"GITHUB_REF": "refs/tags/v1.0.0"},
+    "refused": [{"GITHUB_REF": "refs/heads/master"}, {"GITHUB_REF_PROTECTED": "false"},
+                {"GITHUB_EVENT_NAME": "workflow_run"}, {"STUB_TAG_MISMATCH": "true"}, {"GITHUB_REF": "refs/tags/v1.0.0"},
                 {"GITHUB_EVENT_NAME": "pull_request"}, {"RELEASE_SHA": "d" * 40}, {"RELEASE_SHA": "short"},
                 {"APPLE_API_KEY_P8": ""}],
 }
@@ -30,7 +31,17 @@ SIGNER = CONFIG["signer"]
 # Stand-ins log the subcommand only. No argument or environment value reaches the log.
 TOOLS = {
     "uname": 'case ${1:-} in -m) echo arm64 ;; *) echo Darwin ;; esac\n',
-    "git": 'echo "$GITHUB_SHA"\n',
+    "git": '''if [[ -n ${STUB_TAG_MISMATCH:-} && $2 == refs/tags/* ]]; then echo wrong; else echo "$GITHUB_SHA"; fi
+''',
+    "hdiutil": '''case "$1" in
+  create) cat >/dev/null; [[ " $* " == *" -encryption AES-256 -stdinpass "* ]] || exit 4; touch "${@: -1}" ;;
+  attach) cat >/dev/null; exit "${STUB_ATTACH_STATUS:-0}" ;;
+  detach) [[ ! -e "${@: -1}/AuthKey.p8" ]] || exit 5 ;;
+  *) exit 6 ;;
+esac
+''',
+    "stat": '''if [[ $3 == */volume && -z ${STUB_UNMOUNTED:-} ]]; then echo 2; else echo 1; fi
+''',
     "shasum": 'echo "shasum" >> "$STUB_STATE/log"; cat > /dev/null; exit "${STUB_SHASUM_STATUS:-0}"\n',
     "curl": '''echo "curl" >> "$STUB_STATE/log"
 while [[ $# -gt 1 && $1 != -o ]]; do shift; done
@@ -50,17 +61,19 @@ case "$1" in
     fi ;;
   import) [[ $2 == *identity.p12 ]] && exit "${STUB_IMPORT_STATUS:-0}" ;;
   find-identity)
-    [[ -n ${STUB_NO_IDENTITY:-} ]] || echo "  1) $APPLE_SIGN_ID \\"Developer ID Application: Fixture (TEAMID1234)\\"" ;;
+    [[ -n ${STUB_NO_IDENTITY:-} ]] || echo "  1) $STUB_EXPECTED_SIGN_ID \\"Developer ID Application: Fixture (TEAMID1234)\\"" ;;
 esac
 exit 0
 ''',
     "xcrun": '''echo "xcrun $1 $2" >> "$STUB_STATE/log"
 while [[ $# -gt 1 && $1 != --key ]]; do shift; done
-cp "$2" "$STUB_STATE/key-given-to-notarytool"
+[[ $2 == */volume/AuthKey.p8 ]] || exit 7
+openssl dgst -sha256 -binary < "$2" > "$STUB_STATE/key-given-to-notarytool"
 exit "${STUB_NOTARY_STATUS:-0}"
 ''',
     # Stands in for the signing program: record what it would inherit.
-    SIGNER: '''echo "signer" >> "$STUB_STATE/log"
+    SIGNER: '''if [[ $1 == ci/apple_credentials.py ]]; then exec "$STUB_PYTHON" "$@"; fi
+echo "signer" >> "$STUB_STATE/log"
 env | sed -n 's/^\\(APPLE_[A-Z0-9_]*\\)=.*/\\1/p' | sort > "$STUB_STATE/names-seen-by-signer"
 cp "$STUB_STATE/list" "$STUB_STATE/list-seen-by-signer"
 ls -lR "$RUNNER_TEMP" > "$STUB_STATE/listing"
@@ -111,6 +124,7 @@ class KeychainStepTests(unittest.TestCase):
     def run_step(self, **changes):
         env = {
             "PATH": f"{self.tools}:/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", "HOME": str(self.work),
+            "STUB_PYTHON": sys.executable, "STUB_EXPECTED_SIGN_ID": "AB" * 20,
             "STUB_STATE": str(self.state), "RUNNER_TEMP": str(self.runner), "GITHUB_ACTIONS": "true",
             "GITHUB_REPOSITORY": CONFIG["repository"], "GITHUB_REF": CONFIG["ref"], "GITHUB_SHA": SHA,
             "APPLE_SIGN_ID": "AB" * 20, "APPLE_TEAM_ID": "TEAMID1234",
@@ -148,13 +162,14 @@ class KeychainStepTests(unittest.TestCase):
     def test_accepted_encodings_reach_the_signer_without_private_values(self):
         for label, p8 in (("Base64 of the .p8 file", encoded(self.pem)), ("raw PEM", self.pem),
                           ("raw PEM without a final newline", self.pem.rstrip("\n")),
+                          ("raw CRLF PEM", self.pem.replace("\n", "\r\n")),
                           ("Base64 of a CRLF .p8 file", encoded(self.pem.replace("\n", "\r\n")))):
             with self.subTest(p8=label):
                 self.reset()
                 result = self.run_step(APPLE_API_KEY_P8=p8)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                given = (self.state / "key-given-to-notarytool").read_text()
-                self.assertEqual(given.replace("\r\n", "\n"), self.pem)
+                given = (self.state / "key-given-to-notarytool").read_bytes()
+                self.assertEqual(given, hashlib.sha256(self.pem.encode()).digest())
                 # The signer inherits only the public identity and the keychain path.
                 self.assertEqual((self.state / "names-seen-by-signer").read_text().split(),
                                  ["APPLE_KEYCHAIN", "APPLE_SIGN_ID", "APPLE_TEAM_ID"])
@@ -168,7 +183,7 @@ class KeychainStepTests(unittest.TestCase):
                 self.assertEqual(log[-3:], ["signer", "security list-keychains", "security delete-keychain"])
                 # The imported identity and the API key file are gone before the signer runs.
                 listing = (self.state / "listing").read_text()
-                for gone in ("identity.p12", "notary.p8"):
+                for gone in ("identity.p12", "notary.p8", "AuthKey.p8", "key.dmg"):
                     self.assertNotIn(gone, listing, gone + " outlived its import")
                 self.assert_cleaned(result)
 
@@ -184,6 +199,7 @@ class KeychainStepTests(unittest.TestCase):
             "P8 has no key body": ({"APPLE_API_KEY_P8": lines[0] + "\n" + lines[-1] + "\n"}, "APPLE_API_KEY_P8"),
             "P8 body is not a key": ({"APPLE_API_KEY_P8": "\n".join([lines[0], encoded(os.urandom(90)), lines[-1], ""])},
                                      "APPLE_API_KEY_P8"),
+            "P8 is two concatenated keys": ({"APPLE_API_KEY_P8": self.pem * 2}, "APPLE_API_KEY_P8"),
             "P8 is another kind of PEM": ({"APPLE_API_KEY_P8": self.pem.replace("PRIVATE KEY", "CERTIFICATE")},
                                           "APPLE_API_KEY_P8"),
         }
@@ -193,7 +209,7 @@ class KeychainStepTests(unittest.TestCase):
                 result = self.run_step(**change)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(named, result.stderr)
-                self.assertEqual(self.log(), ["security delete-keychain"], "only cleanup may run")
+                self.assertEqual(self.log(), [], "no keychain or host access before validation")
                 self.assert_cleaned(result)
 
     def test_every_later_failure_still_removes_the_keychain_and_restores_the_list(self):
@@ -201,6 +217,8 @@ class KeychainStepTests(unittest.TestCase):
             "intermediate download changed": ({"STUB_SHASUM_STATUS": "1"}, None),
             "P12 password or file refused": ({"STUB_IMPORT_STATUS": "1"}, None),
             "identity missing from the P12": ({"STUB_NO_IDENTITY": "1"}, "No matching Developer ID Application"),
+            "encrypted volume failed": ({"STUB_ATTACH_STATUS": "1"}, None),
+            "mount point on same device": ({"STUB_UNMOUNTED": "true"}, None),
             "Apple refuses the API key": ({"STUB_NOTARY_STATUS": "1"}, None),
             "signing or Apple acceptance fails": ({"STUB_SIGNER_STATUS": "3"}, None),
         }
@@ -211,7 +229,10 @@ class KeychainStepTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 if message:
                     self.assertIn(message, result.stderr)
-                self.assertEqual(self.log()[-1], "security delete-keychain")
+                if "security create-keychain" in self.log():
+                    self.assertEqual(self.log()[-1], "security delete-keychain")
+                else:
+                    self.assertNotIn("security delete-keychain", self.log())
                 if "SIGNER" not in "".join(change):
                     self.assertFalse((self.state / "names-seen-by-signer").exists(), "signer ran after a failure")
                 self.assert_cleaned(result)
@@ -226,6 +247,11 @@ class KeychainStepTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(self.log(), [], "no tool may run")
                 self.assertEqual(list(self.runner.iterdir()), [])
+
+    def test_protected_dispatch_uses_the_same_checked_path(self):
+        result = self.run_step(GITHUB_EVENT_NAME="workflow_dispatch")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_cleaned(result)
 
     def test_private_files_are_owner_only_while_they_exist(self):
         result = self.run_step()
@@ -249,8 +275,8 @@ class LibraryTests(unittest.TestCase):
             out = Path(temp) / "decoded"
             pem, p12 = key_fixture(), b"\x30\x82" + os.urandom(64)
             for value in (encoded(pem), pem):
-                self.assertEqual(self.call('decode_p8 "$VALUE" "$OUT"', VALUE=value, OUT=str(out)).returncode, 0)
-                self.assertEqual(out.read_text(), pem)
+                self.assertEqual(self.call('decode_p8 "$VALUE"; [[ "$notary_pem" == "$EXPECTED" ]]',
+                                           VALUE=value, EXPECTED=pem.rstrip("\n")).returncode, 0)
             self.assertEqual(self.call('decode_p12 "$VALUE" "$OUT"', VALUE=encoded(p12), OUT=str(out)).returncode, 0)
             self.assertEqual(hashlib.sha256(out.read_bytes()).digest(), hashlib.sha256(p12).digest())
             lines = pem.splitlines()
@@ -286,9 +312,10 @@ class LibraryTests(unittest.TestCase):
 class ContractTests(unittest.TestCase):
     def test_step_checks_encodings_first_and_changes_the_search_list_only_through_the_helpers(self):
         script = SCRIPT.read_text()
-        order = ["decode_p12 ", "decode_p8 ", "unset APPLE_CERTIFICATE_P12 APPLE_CERTIFICATE_PASSWORD APPLE_API_KEY_P8",
-                 "curl ", "security create-keychain", "keychain_search_list_prepend", "notarytool store-credentials",
-                 "unset APPLE_API_ISSUER APPLE_API_KEY_ID"]
+        order = ["python3 ci/apple_credentials.py", "decode_p12 ", "unset APPLE_CERTIFICATE_P12",
+                 "decode_p8 ", "unset APPLE_API_KEY_P8", "\ncurl --fail", "security create-keychain",
+                 "keychain_search_list_prepend", "store_notary_key onetagger-notary",
+                 "unset notary_pem APPLE_API_ISSUER APPLE_API_KEY_ID"]
         positions = [script.index(step) for step in order]
         self.assertEqual(positions, sorted(positions))
         self.assertIn("trap cleanup EXIT", script)

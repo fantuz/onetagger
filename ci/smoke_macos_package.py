@@ -10,6 +10,7 @@ import sys
 import tempfile
 
 from macos_signature import architecture, verified_identity
+from macos_universal import MINIMUM
 
 CI = Path(__file__).resolve().parent
 BUNDLE_ID = "com.marekkon5.onetagger"
@@ -31,10 +32,14 @@ def check_installed(app, cli, arch, version, scratch, signing=None):
             raise ValueError(f"Installed {app}: {key} is {info.get(key)!r}, expected {value!r}")
     team = signing["team_id"] if signing is not None else None
     before = verified_identity(app, team)
-    if before["identifier"] != BUNDLE_ID or before["architecture"] != arch or architecture(cli) != arch:
+    if before["identifier"] != BUNDLE_ID:
+        raise ValueError("Unexpected app identifier")
+    if signing is None and (before["architecture"] != arch or architecture(cli) != arch):
         raise ValueError(f"Expected {BUNDLE_ID} and a native {arch} GUI and CLI")
     if signing is not None:
-        if (any(signing.get(k) != v for k, v in before.items())
+        if (before["architecture"] != "universal" or arch not in before["cdhash"]
+                or info.get("LSMinimumSystemVersionByArchitecture") != MINIMUM
+                or any(signing.get(k) != v for k, v in before.items())
                 or verified_identity(cli, team) != signing["cli"]):
             raise ValueError("Signed app or CLI differs from the protected release")
         subprocess.run(["/usr/bin/xcrun", "stapler", "validate", app], check=True)
@@ -90,7 +95,7 @@ def main():
     if (args.signed_manifest or args.rehearse_dmg) and not args.app_archive:
         parser.error("Disk image qualification requires the exact two ZIPs")
     if args.signed_manifest:
-        from release_tools import SIGNED_SCHEMA, sha256
+        from release_tools import SIGNED_SCHEMA, check_mac_archives, sha256
         dmg = args.app_archive.with_suffix(".dmg")
         receipt = json.loads(args.signed_manifest.read_text(encoding="utf-8"))
         signing = receipt["macos_signing"]
@@ -100,6 +105,7 @@ def main():
                 or any(sha256(path) != receipt["sha256"][path.name]
                        for path in (args.app_archive, args.cli_archive, dmg))):
             parser.error("Expected validated notarized release ZIPs and disk image")
+        check_mac_archives(args.app_archive, args.cli_archive, signed=True)
     if sys.platform != "darwin" or platform.machine() != args.arch:
         parser.error(f"Run from a native {args.arch} macOS GUI session")
 

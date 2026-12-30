@@ -6,6 +6,9 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import tempfile
+
+from macos_universal import MINIMUM, slices
 
 
 def architecture(binary: Path) -> str:
@@ -49,26 +52,61 @@ def developer_fields(report: str, team: str, *, disk_image=False) -> dict:
             "cdhash": fields["CDHash"].lower()}
 
 
-def verified_identity(app: Path, team=None) -> dict:
+def certificate_sha256(item: Path, selection=()) -> str:
+    """Hash the actual Developer ID leaf, independently on every verifying Mac."""
+    with tempfile.TemporaryDirectory(prefix="OneTagger certificate ") as folder:
+        subprocess.run(["/usr/bin/codesign", "--display", *selection, "--extract-certificates", str(item.absolute())],
+                       cwd=folder, check=True, timeout=30)
+        certificate = (Path(folder) / "codesign0").read_bytes()
+        if not certificate:
+            raise ValueError("Missing Developer ID leaf certificate")
+        return hashlib.sha256(certificate).hexdigest()
+
+
+def verified_identity(app: Path, team=None, *, fingerprint=None) -> dict:
     bundle = app.suffix == ".app" or app.is_dir()
     if bundle and not (app / "Contents/_CodeSignature/CodeResources").is_file():
         raise ValueError(f"{app}: missing signed bundle resources")
-    verify = ["/usr/bin/codesign", "--verify", "--strict", "--verbose=2"]
+    verify = ["/usr/bin/codesign", "--verify", "--all-architectures", "--strict", "--verbose=2"]
     if bundle:
         verify.append("--deep")
     if team is not None:
         if not re.fullmatch(r"[A-Z0-9]{10}", team):
             raise ValueError("Invalid Apple team ID")
-        verify.append('-R=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists '
-                      f'and certificate leaf[subject.OU] = "{team}"')
+        requirement = ('-R=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists '
+                       f'and certificate leaf[subject.OU] = "{team}"')
+        if fingerprint is not None:
+            if not re.fullmatch(r"[0-9a-fA-F]{40}", fingerprint):
+                raise ValueError("Invalid Developer ID fingerprint")
+            requirement += f' and certificate leaf = H"{fingerprint}"'
+        verify.append(requirement)
     subprocess.run(verify + [str(app)], check=True)
-    report = subprocess.check_output(["/usr/bin/codesign", "--display", "--verbose=4", str(app)],
-                                     stderr=subprocess.STDOUT, text=True)
-    if app.suffix == ".dmg" and team is not None:
-        return developer_fields(report, team, disk_image=True)
-    identity = signature_fields(report) if team is None else developer_fields(report, team)
+
+    def display(*selection):
+        return subprocess.check_output(["/usr/bin/codesign", "--display", "--verbose=4", *selection, str(app)],
+                                       stderr=subprocess.STDOUT, text=True)
+
     binary = app / "Contents/MacOS/onetagger" if bundle else app
-    identity["architecture"] = architecture(binary)
+    if team is None:
+        identity = signature_fields(display())
+        identity["architecture"] = architecture(binary)
+    elif app.suffix == ".dmg":
+        identity = developer_fields(display(), team, disk_image=True)
+        identity["certificate_sha256"] = certificate_sha256(app)
+        return identity
+    else:
+        # codesign otherwise displays only the host CPU's CodeDirectory.
+        hashes = {}
+        identity = None
+        for arch in MINIMUM:
+            selection = ("--arch", arch)
+            part = developer_fields(display(*selection), team)
+            part["certificate_sha256"] = certificate_sha256(app, selection)
+            hashes[arch] = part.pop("cdhash")
+            if identity is not None and part != identity:
+                raise ValueError("Universal slices have different signing identities")
+            identity = part
+        identity.update(architecture="universal", cdhash=hashes, slice_sha256=slices(binary.read_bytes()))
     digest = hashlib.sha256()
     with binary.open("rb") as source:
         for block in iter(lambda: source.read(1024 * 1024), b""):

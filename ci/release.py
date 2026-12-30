@@ -180,13 +180,15 @@ def signing_source(api, plan, repository, artifact_id):
     source = plan["source"]
     if (repository != "fantuz/onetagger" or source != os.environ["GITHUB_SHA"]
             or source != os.environ["RELEASE_SHA"] or plan["version"] != checked_version()
-            or os.environ["GITHUB_REF"] != "refs/heads/master"
-            or os.environ["GITHUB_EVENT_NAME"] not in ("workflow_run", "workflow_dispatch")
+            or os.environ["GITHUB_REF"] != "refs/tags/" + plan["tag"]
+            or os.environ.get("GITHUB_REF_PROTECTED") != "true"
+            or tag_commit(api, plan["tag"]) != source
+            or os.environ["GITHUB_EVENT_NAME"] not in ("push", "workflow_dispatch")
             or subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() != source):
-        raise ValueError("Release must run on the reviewed master commit")
+        raise ValueError("Release requires the protected version tag at the reviewed master commit")
     if not artifact_id:
-        # A read-only token might not see a draft, but it can see the reserved tag.
-        if tag_commit(api, plan["tag"]) is not None or optional(api, "releases/tags/" + plan["tag"]) is not None:
+        # Once a draft exists, recovery uses its original signed bytes.
+        if optional(api, "releases/tags/" + plan["tag"]) is not None:
             raise ValueError("Resume the draft with its original signed artifact ID")
         return None
     if os.environ["GITHUB_EVENT_NAME"] != "workflow_dispatch" or not re.fullmatch("[1-9][0-9]*", artifact_id):
@@ -197,8 +199,8 @@ def signing_source(api, plan, repository, artifact_id):
     if (artifact["id"] != int(artifact_id) or artifact["expired"]
             or not re.fullmatch(r"onetagger-signed-" + plan["run_id"] + r"-[1-9][0-9]*", artifact["name"])
             or origin["head_sha"] != source or run["id"] != origin["id"] or run["head_sha"] != source
-            or run["head_repository"]["full_name"] != repository or run["head_branch"] != "master"
-            or run["event"] not in ("workflow_run", "workflow_dispatch") or run["status"] != "completed"
+            or run["head_repository"]["full_name"] != repository or run["head_branch"] != plan["tag"]
+            or run["event"] not in ("push", "workflow_dispatch") or run["status"] != "completed"
             or run["path"] != ".github/workflows/release.yml"):
         raise ValueError("Not a protected OneTagger artifact for this release Build")
     return run["id"]
@@ -219,11 +221,12 @@ def release_body(plan, repository):
             "\n".join(rows) + "\n\nWindows packages are unsigned. "
             "Linux packages require compatible glibc, ALSA and WebKitGTK 4.1 runtimes.\n\n"
             "### First launch on macOS\n\n"
-            "Check the matching SHA-256 file, open the DMG and drag OneTagger.app to Applications. "
+            "Use the universal Mac download on either CPU. Check its SHA-256 file, open the DMG and drag OneTagger.app to Applications. "
             "The application ZIP contains the same app. The app, CLI and DMG use Developer ID signatures "
             "and have passed Apple notarization. Both the app and DMG carry stapled tickets. "
             "The standalone CLI may need an internet connection on first use. "
-            "The manifest records CDHashes and Apple's results. "
+            "The manifest records the signing certificate fingerprint, input and output hashes, "
+            "CDHashes and both Apple submission results. "
             f"[First-launch instructions]({macos_help})\n\n"
             f"Source: [{plan['source']}](https://github.com/{repository}/commit/{plan['source']})\n\n"
             f"Validated build: https://github.com/{repository}/actions/runs/{plan['run_id']}\n")
@@ -232,7 +235,7 @@ def release_body(plan, repository):
 def publish_release(api, plan, directory, repository, branch, publish=False, *, notarized=None):
     # Artifact contents are data only. Never execute scripts from a downloaded artifact.
     if notarized is None:
-        raise ValueError("Publication and drafts require both notarized macOS pairs")
+        raise ValueError("Publication and drafts require the notarized universal app, CLI and DMG")
     assets = verify_artifacts(directory, plan["version"], plan["source"], repository, plan["run_id"],
                               notarized=notarized)
     fresh, _ = plan_release(api, plan["run_id"], repository, branch)
@@ -241,8 +244,6 @@ def publish_release(api, plan, directory, repository, branch, publish=False, *, 
     if fresh != plan:
         raise ValueError("Release plan changed during artifact validation")
     tag = plan["tag"]
-    if tag_commit(api, tag) is None:
-        api("git/refs", "POST", {"ref": "refs/tags/" + tag, "sha": plan["source"]})
     if tag_commit(api, tag) != plan["source"]:
         raise ValueError("Release tag changed")
     release = optional(api, "releases/tags/" + tag)
@@ -294,16 +295,21 @@ def main():
     args = parser.parse_args()
     repo = os.environ["GITHUB_REPOSITORY"]
     branch = os.environ["RELEASE_DEFAULT_BRANCH"]
-    if os.environ["GITHUB_REF"] != "refs/heads/" + branch:
-        raise ValueError("Run release automation from the default branch only")
+    if (repo != "fantuz/onetagger" or branch != "master" or os.environ.get("GITHUB_REF_PROTECTED") != "true"
+            or os.environ.get("GITHUB_EVENT_NAME") not in ("push", "workflow_dispatch")
+            or os.environ["GITHUB_REF"] != "refs/tags/v" + checked_version()):
+        raise ValueError("Run release automation on the protected version tag only")
     api = GitHub(repo)
     run_id = os.environ.get("BUILD_RUN_ID", "").strip()
     automatic = args.command == "plan" and os.environ.get("AUTOMATIC_RELEASE") == "true"
     if args.command != "plan" and not run_id:
         raise ValueError("Publication requires the Build run selected by the release plan")
-    if automatic and not run_id:
-        raise ValueError("An automatic release requires its triggering Build run ID")
     plan, reason = plan_release(api, run_id, repo, branch, automatic=automatic)
+    if plan and (plan["source"] != os.environ["GITHUB_SHA"] or plan["tag"] != "v" + checked_version()
+                 or tag_commit(api, plan["tag"]) != plan["source"]):
+        raise ValueError("The protected tag must identify the current validated master Build")
+    if plan is None and automatic and "already published" not in reason:
+        raise ValueError(reason)
     if args.command == "plan":
         with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
             output.write("release=" + str(plan is not None).lower() + "\n")
