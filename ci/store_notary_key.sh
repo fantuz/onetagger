@@ -1,3 +1,23 @@
+# macOS can put LibreSSL first. Probe the help text without a key or stdin.
+# Once a capable tool examines the key, its verdict is final.
+check_notary_key() {
+    local file=$1 tool usage
+    shift
+    for tool in "$@"; do
+        command -v "$tool" >/dev/null 2>&1 || continue
+        usage=$("$tool" pkey -help </dev/null 2>&1 || :)
+        if [[ $usage =~ (^|[[:space:]])-check([[:space:]]|$) ]]; then
+            "$tool" pkey -check -noout -in "$file" -passin pass: </dev/null >/dev/null 2>&1 || {
+                echo 'Notarization key consistency check failed.' >&2
+                return 1
+            }
+            return 0
+        fi
+    done
+    echo 'Signing requires an OpenSSL installation with pkey -check.' >&2
+    return 1
+}
+
 # Source this in the signing and offline rehearsal scripts. The function runs
 # in a subshell with its own cleanup, so it cannot replace the keychain trap.
 store_notary_key() (
@@ -45,7 +65,11 @@ store_notary_key() (
     volume_device=$(stat -f '%d' "$volume")
     [[ -n $volume_device && $parent_device != "$volume_device" ]] || exit 1
     cat > "$volume/AuthKey.p8"
-    openssl pkey -check -noout -in "$volume/AuthKey.p8" >/dev/null
+    # Also cover the preinstalled OpenSSL on both hosted Mac architectures
+    # when the isolated keychain tests put /usr/bin ahead of the runner tools.
+    check_notary_key "$volume/AuthKey.p8" openssl \
+        /opt/homebrew/opt/openssl@3/bin/openssl /usr/local/opt/openssl@3/bin/openssl \
+        /opt/homebrew/bin/openssl /usr/local/bin/openssl || exit 1
     if [[ $profile == onetagger-rehearsal ]]; then
         xcrun notarytool store-credentials "$profile" --no-validate --keychain "$keychain" \
             --key "$volume/AuthKey.p8" --key-id "$key_id" --issuer "$issuer" </dev/null

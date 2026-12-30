@@ -50,6 +50,39 @@ class CredentialTests(unittest.TestCase):
                 self.assertNotIn("synthetic", str(error.exception))
 
     @unittest.skipUnless(shutil.which("bash"), "Bash required for the keychain harness")
+    def test_key_check_skips_unsupported_tools_but_never_retries_an_invalid_key(self):
+        # Model macOS with LibreSSL first. No keys or Apple tools are involved.
+        harness = r'''
+set -euo pipefail
+source ci/store_notary_key.sh
+unsupported() {
+    if [[ "$*" == 'pkey -help' ]]; then echo ' -pubcheck' >&2; return 1; fi
+    echo 'unsupported tool received the key' >> "$log"
+    return 1
+}
+supported() {
+    if [[ "$*" == 'pkey -help' ]]; then echo ' -check   Check key consistency' >&2; return 0; fi
+    [[ "$*" == 'pkey -check -noout -in fixture -passin pass:' ]] || return 1
+    echo checked >> "$log"
+    return "$status"
+}
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
+status=0
+check_notary_key fixture unsupported supported
+[[ $(cat "$log") == checked ]]
+: > "$log"
+if check_notary_key fixture unsupported; then exit 2; fi
+[[ ! -s $log ]]
+status=1
+if check_notary_key fixture supported supported; then exit 3; fi
+[[ $(cat "$log") == checked ]]
+'''
+        result = subprocess.run(["bash", "-c", harness], cwd=CI.parent, capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("pkey -check", result.stderr)
+
+    @unittest.skipUnless(shutil.which("bash"), "Bash required for the keychain harness")
     def test_private_directory_and_keychain_cleanup(self):
         # Exercise the actual traps with stand-ins for the tools. No real
         # keychain, source download, network connection or signing involved.
@@ -79,6 +112,7 @@ curl() { touch "$private/issuer.cer"; }
 shasum() { cat >/dev/null; }
 openssl() {
     if [[ $1 != pkey ]]; then echo fixture
+    elif [[ $2 == -help ]]; then echo ' -check   Check key consistency' >&2
     elif [[ $2 == -noout ]]; then cat >/dev/null
     else grep -q '^fixture$' "$5"
     fi
