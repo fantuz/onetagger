@@ -34,6 +34,12 @@ Existing tests that call live Beatport, Beatsource, Bandcamp, and MusicBrainz se
 
 Clippy runs across the workspace. Existing style warnings are visible but are not promoted wholesale to errors; compilation and Clippy errors still fail the job.
 
+### Draft pull requests
+
+Draft pull requests use no runners. **Build**, **Dependency security**, **Homebrew**, **Provider pipeline** and **Engineering guidance** run on the `opened`, `synchronize`, `reopened` and `ready_for_review` pull request events and skip every job while the pull request is a draft, `Required checks` included. Mark the pull request **Ready for review** to run CI on its current head. Later pushes to a ready pull request run it again. Converting a ready pull request back to draft does not cancel a run already in progress.
+
+GitHub reports a skipped job as successful, and it does not merge a draft. After marking a pull request ready, wait for the new run's `Required checks` result before merging: until that run reports, the draft run's skipped gate may still be the latest result for the commit. Pushes to `master`, manual runs, the release workflow and the closed pull request cache cleanup are unchanged. `ci/test_workflow_drafts.py` checks every workflow with a `pull_request` trigger.
+
 ### Compilation caches and timing
 
 See [build reuse and checkpoints](build-performance.md) for the shared frontend and release artifact flow.

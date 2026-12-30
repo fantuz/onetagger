@@ -18,4 +18,8 @@ checks](docs/development-practices.md#checks-for-this-project) and fill in the
 revision, relevant tests, results and unverified cases. Keep sensitive material
 private.
 
+Draft pull requests start no GitHub Actions jobs. Mark the pull request
+**Ready for review** to run CI. Later pushes to a ready pull request run it
+again. See [draft pull requests](docs/DEVELOPMENT.md#draft-pull-requests).
+
 Read [SECURITY.md](SECURITY.md) for private reporting.

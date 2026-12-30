@@ -1,6 +1,8 @@
 name: Homebrew
 on:
   pull_request:
+    # Draft pull requests use no runners. Marking one ready for review runs the checks.
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'Formula/onetagger.rb'
       - '.github/workflows/homebrew*.yml'
@@ -26,6 +28,7 @@ concurrency:
 jobs:
   source-install:
     name: Source install (${{ inputs.source || 'checkout' }}, macOS 15, Intel)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: macos-15-intel
     timeout-minutes: 60
     steps:

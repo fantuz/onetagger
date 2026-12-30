@@ -3,6 +3,8 @@ on:
   push:
     branches: [master]
   pull_request:
+    # Draft pull requests use no runners. Marking one ready for review runs the checks.
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,6 +18,7 @@ env:
 jobs:
   frontend:
     name: Frontend
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -442,7 +445,7 @@ jobs:
 
   checks:
     name: Required checks
-    if: always()
+    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     needs: [frontend, ui, localization, build, macos-compatibility, release-assets]
     runs-on: ubuntu-24.04
     steps:
