@@ -1,4 +1,6 @@
 [env]
+# Keep bundled libopus on the static CRT selected below for Windows x64.
+CMAKE_TOOLCHAIN_FILE_x86_64_pc_windows_msvc = { value = "ci/windows-msvc.cmake", relative = true }
 # Build liblzma from its locked crate source instead of linking a build-machine Homebrew library.
 LZMA_API_STATIC = "1"
 

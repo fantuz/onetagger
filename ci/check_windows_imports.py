@@ -22,8 +22,25 @@ def check_imports(dumpbin: str, binary: Path) -> None:
         raise SystemExit(f"{binary} needs MSVC Redistributable DLLs: {', '.join(dynamic)}")
 
 
+def check_opus_runtime(dumpbin: str, build: Path) -> None:
+    # A mixed CRT can link without importing a Redistributable DLL. Inspect
+    # the default library directives in the bundled Opus objects themselves.
+    archives = sorted(build.glob("opusic-sys*/**/out/lib/opus.lib"))
+    if not archives:
+        raise SystemExit(f"Missing bundled opus.lib under {build}")
+    for archive in archives:
+        output = subprocess.check_output(
+            [dumpbin, "/NOLOGO", "/DIRECTIVES", str(archive)], text=True, errors="replace"
+        )
+        runtimes = set(re.findall(r'/DEFAULTLIB:"?(LIBCMTD?|MSVCRTD?)\b', output.upper()))
+        if runtimes != {"LIBCMT"}:
+            raise SystemExit(f"{archive} expected LIBCMT, got {sorted(runtimes)}")
+        print(f"{archive} uses the static MSVC runtime")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--opus-build", type=Path, help="Release build directory containing bundled Opus")
     parser.add_argument("binaries", type=Path, nargs="+")
     args = parser.parse_args()
     vswhere = Path(os.environ["ProgramFiles(x86)"]) / "Microsoft Visual Studio/Installer/vswhere.exe"
@@ -34,6 +51,8 @@ def main() -> None:
     ], text=True).splitlines()
     if not tools:
         raise SystemExit("Visual Studio DUMPBIN is required to verify Windows executables")
+    if args.opus_build is not None:
+        check_opus_runtime(tools[0], args.opus_build)
     for binary in args.binaries:
         check_imports(tools[0], binary)
 
