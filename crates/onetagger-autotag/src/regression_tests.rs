@@ -697,3 +697,30 @@ fn valid_mp4_artwork_is_embedded_and_only_saved_separately_on_request() {
     }
 }
 
+
+#[test]
+fn folder_input_skips_apple_double_companions() {
+    // A Mac copy leaves "._" companions beside each track. They hold Finder
+    // metadata, yet an empty ID3 tag could be written into an "._*.mp3" (#133).
+    let dir = tempfile::tempdir().unwrap();
+    let sub = dir.path().join("Crate");
+    fs::create_dir(&sub).unwrap();
+    for name in ["Track.mp3", "._Track.mp3", ".Hidden.flac", "Track._Remix.wav", "notes.txt"] {
+        fs::write(dir.path().join(name), b"\x00\x05\x16\x07fixture").unwrap();
+    }
+    for name in ["Deep.aiff", "._Deep.aiff", "._Deep.AIFF"] {
+        fs::write(sub.join(name), b"\x00\x05\x16\x07fixture").unwrap();
+    }
+    let names = |files: Vec<PathBuf>| {
+        let mut names: Vec<_> = files.iter().map(|f| f.strip_prefix(dir.path()).unwrap().to_string_lossy().replace('\\', "/")).collect();
+        names.sort();
+        names
+    };
+    assert_eq!(names(AudioFileInfo::get_file_list(dir.path(), false)), [".Hidden.flac", "Track._Remix.wav", "Track.mp3"]);
+    assert_eq!(names(AudioFileInfo::get_file_list(dir.path(), true)),
+        [".Hidden.flac", "Crate/Deep.aiff", "Track._Remix.wav", "Track.mp3"]);
+    // The renamer and the CLI read folders through the same list.
+    let loaded: Vec<_> = AudioFileInfo::load_files_iter(dir.path(), true, None, None)
+        .filter_map(|info| info.ok()).map(|info| info.path).collect();
+    assert!(loaded.iter().all(|path| !path.file_name().unwrap().to_string_lossy().starts_with("._")), "{loaded:?}");
+}

@@ -1,5 +1,9 @@
 ## Unreleased (fantuz fork)
 
+### Library folders
+
+- Auto Tag, Audio Features and the renamer skip macOS `._` companion files when reading a folder, and playlists skip such entries. These AppleDouble files hold Finder metadata rather than audio. In a library copied from a Mac they are no longer sent to providers, and an MP3-named companion no longer receives a new ID3 tag. The log records how many were skipped. Selection manifests from Library Workbench are unchanged.
+
 ## 2.6.9 — 2026-12-24
 
 OneTagger 2.6.9 adds an easier Mac installation and improves how the editor handles Ogg files with existing artwork and custom DJ tags.

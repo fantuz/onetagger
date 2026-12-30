@@ -18,4 +18,8 @@ checks](docs/development-practices.md#checks-for-this-project) and fill in the
 revision, relevant tests, results and unverified cases. Keep sensitive material
 private.
 
+Draft pull requests run CI on Linux and Windows x86-64 only. Mark the pull
+request **Ready for review** to add the macOS jobs. See [draft pull
+requests](docs/DEVELOPMENT.md#draft-pull-requests).
+
 Read [SECURITY.md](SECURITY.md) for private reporting.

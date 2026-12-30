@@ -12,6 +12,8 @@ The tag editor uses the same missing-ID3 handling when opening and saving a file
 
 Album tagging processes only the files supplied to the batch, including playlist subsets. Other files in the same folder are not implicitly added. Provider failures are deduplicated per file, and any successful provider removes that file from final failed-file processing.
 
+Folder scans for Auto Tag, Audio Features and the renamer, and every M3U playlist, leave out macOS AppleDouble companions: files whose names start with `._`. A Mac writes them beside files copied to other filesystems to keep Finder metadata, so `._Track.mp3` holds no audio despite its extension. Because a missing ID3 tag may be created, an MP3-named companion could otherwise receive a new tag. The log records how many were left out. An audio file named directly and a Library Workbench selection manifest are used as given. Quick Tag and Edit Tags folder views still list such files.
+
 Downloaded artwork is decoded before existing covers are removed. Unavailable or invalid replacement artwork leaves the original covers intact; other requested metadata can still be saved. Non-JPEG downloads are converted to JPEG to match the embedded MIME and sidecar extension.
 
 ## Moves and renames

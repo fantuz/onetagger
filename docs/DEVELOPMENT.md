@@ -26,13 +26,26 @@ cargo clippy --workspace --all-targets --locked
 cargo build --workspace --release --locked
 ```
 
-The Build workflow first runs `cargo metadata --locked --format-version 1` in the frontend job to catch inconsistent Rust lockfiles before starting native builds. It then runs the checks above on Ubuntu 24.04 x64, Windows Server 2022 x64, macOS 15 Intel, and macOS 26 ARM64. Browser UI tests run alongside the native matrix using the same frontend artifact. `Required checks` fails unless the frontend, browser UI tests, localized workflows, release assets and every platform pass. Configure that check as required in the repository ruleset before merging.
+The Build workflow first runs `cargo metadata --locked --format-version 1` in the frontend job to catch inconsistent Rust lockfiles before starting native builds. It then runs the checks above on Ubuntu 24.04 x64, Windows Server 2022 x64, macOS 15 Intel, and macOS 26 ARM64. Browser UI tests run alongside the native matrix using the same frontend artifact. `Required checks` fails unless the frontend, browser UI tests, localized workflows, release assets and every platform pass. Draft pull requests run only the Linux and Windows parts, as described below. Configure that check as required in the repository ruleset before merging.
 
 The ARM Build job also runs the production scheduler tests and benchmarks before the full Rust suite, retaining the same assertions and 30-day reports. Linux, Windows and Intel macOS keep their separate **Provider pipeline** jobs. This shares one free hosted ARM allocation between scheduler validation and packaging; it does not guarantee runner availability. ARM scheduler coverage moves from macOS 15 to the native Build job's macOS 26 image. See [provider scheduling validation](provider-pipeline.md#github-validation) for report locations.
 
 Existing tests that call live Beatport, Beatsource, Bandcamp, and MusicBrainz services are explicitly ignored in normal regression runs. Run them deliberately with `cargo test -p onetagger-platforms --locked -- --ignored --test-threads=1`; external outages and rate limits must not determine ordinary PR validation. New safety and matching tests are deterministic and run without provider accounts.
 
 Clippy runs across the workspace. Existing style warnings are visible but are not promoted wholesale to errors; compilation and Clippy errors still fail the job.
+
+### Draft pull requests
+
+Draft pull requests run on Linux and Windows x86-64 hosted runners only. They never request a macOS runner or an ARM runner or target.
+
+- **Build** runs the frontend, browser UI tests, localized workflows and the Linux x64 and Windows x64 native jobs. The frontend job passes the native matrix through `ci/draft_platforms.py`, which leaves out macOS Intel and macOS ARM64 for a draft. **Open the Apple Silicon release on macOS 15** and **Validate release assets**, which needs all four native artifacts, are skipped. `Required checks` passes only when every Linux and Windows job passed and those two were skipped. Its summary notes the missing platforms.
+- **Provider pipeline** selects its scheduler platforms in a small Linux job the same way, so a draft runs Linux and Windows without the macOS 15 Intel job.
+- **Homebrew** builds only on an Intel Mac, so its job is skipped for a draft.
+- **Dependency security** and **Engineering guidance** run on Linux and behave as before.
+
+Marking the pull request **Ready for review** reruns Build, Provider pipeline and Homebrew with every platform, as do later pushes to a ready pull request. Pushes to `master`, manual runs and the release workflow always use every platform. Converting a ready pull request back to draft does not cancel a run already in progress.
+
+A draft's `Required checks` success covers Linux and Windows only, and GitHub does not merge a draft. After marking a pull request ready, wait for the new run's `Required checks` result before merging: until that run reports, the draft run's result may still be the latest for the commit. `ci/test_workflow_drafts.py` checks that no workflow with a `pull_request` trigger can request a macOS or ARM runner for a draft, that ready pull requests keep every platform and how the gate treats the skipped jobs.
 
 ### Compilation caches and timing
 
@@ -137,6 +150,10 @@ Build artifact downloads require a GitHub login and expire after 14 days. Publis
 ## Repository references
 
 Downloads, build badges, update checks, and support links point to `fantuz/onetagger`. The original project website is labeled as upstream documentation. Original author credits and donation destinations remain intact. SongRec dependencies and the custom-platform catalog still point to their upstream repositories intentionally.
+
+The [OneTagger guide](https://fantuz.github.io/onetagger/) is served by GitHub Pages from `index.html` on the `gh-pages` branch. Changes to `master` do not update it. It links to the README's `#installing` and `#identify-and-check-a-local-audio-file` headings, `docs/ONETAGGER-RESULTS.md`, `docs/SAFETY.md`, `docs/provider-api-capabilities.md` and the latest release page. `ci/test_readme_links.py` keeps those README headings and every local README link and badge target in place. When release packaging or the handoff format changes, review the guide on `gh-pages` too.
+
+README badges must state only what the repository or its latest release backs. Workflow badges follow `master`. The **macOS release** badge says the latest release is Developer ID signed and notarized; keep it only while the published Mac downloads are.
 
 ### Homebrew packaging
 

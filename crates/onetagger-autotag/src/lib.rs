@@ -593,8 +593,8 @@ impl AudioFileInfoImpl for AudioFileInfo {
             return vec![];
         }
 
-        if subfolders {
-            WalkDir::new(path)
+        let files = if subfolders {
+            WalkDir::new(path.as_ref())
                 .into_iter()
                 .filter_map(|e| e.ok())
                 .filter(|e| EXTENSIONS.iter().any(|ext| e.path().extension().unwrap_or_default().to_ascii_lowercase() == *ext))
@@ -602,7 +602,7 @@ impl AudioFileInfoImpl for AudioFileInfo {
                 .collect()
         } else {
             // No subfolders
-            match std::fs::read_dir(path) {
+            match std::fs::read_dir(path.as_ref()) {
                 Ok(readdir) => {
                     readdir
                         .into_iter()
@@ -616,7 +616,9 @@ impl AudioFileInfoImpl for AudioFileInfo {
                     vec![]
                 }
             }
-        }
+        };
+        // macOS "._" companions keep Finder metadata, not audio.
+        onetagger_tag::without_apple_double(files, &path.as_ref().display())
     }
 
     fn load_files_iter(path: impl AsRef<Path>, subfolders: bool, filename_template: Option<Regex>, title_regex: Option<Regex>) -> impl Iterator<Item = Result<AudioFileInfo, Error>> {

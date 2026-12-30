@@ -4,7 +4,7 @@
 <h1 align='center'>The ultimate cross-platform tagger for DJs</h1>
 
 <h3 align='center'><b>
-<a href='#installing'>Downloads</a> · <a href='CHANGELOG.md'>Release notes</a> · <a href='#building'>Build from source</a> · <a href='https://onetagger.github.io/'>Upstream tutorials</a> · <a href='#support'>Support</a>
+<a href='#installing'>Downloads</a> · <a href='CHANGELOG.md'>Release notes</a> · <a href='#building'>Build from source</a> · <a href='https://fantuz.github.io/onetagger/'>Guide</a> · <a href='https://onetagger.github.io/'>Upstream tutorials</a> · <a href='#support'>Support</a>
 </b></h3>
 
 <!-- project-badges:start -->
@@ -14,6 +14,10 @@
   <a href="https://github.com/fantuz/onetagger/actions/workflows/github-code-scanning/codeql?query=branch%3Amaster"><img src="https://github.com/fantuz/onetagger/actions/workflows/github-code-scanning/codeql/badge.svg?branch=master" alt="CodeQL analysis workflow" height="20"></a>
   <a href="https://github.com/fantuz/onetagger/releases/latest"><img src="https://img.shields.io/github/v/release/fantuz/onetagger?label=release" alt="Latest stable release" height="20"></a>
   <a href="https://github.com/fantuz/onetagger/releases"><img src="https://img.shields.io/github/downloads/fantuz/onetagger/total?label=downloads" alt="GitHub release downloads" height="20"></a>
+  <br>
+  <!-- Checks on master -->
+  <a href="https://github.com/fantuz/onetagger/actions/workflows/dependency-security.yml?query=branch%3Amaster"><img src="https://github.com/fantuz/onetagger/actions/workflows/dependency-security.yml/badge.svg?branch=master" alt="Dependency security checks on master" height="20"></a>
+  <a href="https://github.com/fantuz/onetagger/actions/workflows/provider-pipeline.yml?query=branch%3Amaster"><img src="https://github.com/fantuz/onetagger/actions/workflows/provider-pipeline.yml/badge.svg?branch=master" alt="Provider pipeline tests on master" height="20"></a>
   <br>
   <!-- License and repository activity -->
   <a href="LICENSE"><img src="https://img.shields.io/github/license/fantuz/onetagger" alt="GNU GPL v3 license" height="20"></a>
@@ -25,6 +29,7 @@
   <a href="#installing"><img src="https://img.shields.io/badge/Windows-x64-0078d4" alt="Windows x64 packages" height="20"></a>
   <a href="#installing"><img src="https://img.shields.io/badge/macOS-Apple%20Silicon%20ARM64%20%7C%20Intel%20x86--64-333333" alt="macOS packages for Apple Silicon ARM64 and Intel x86-64" height="20"></a>
   <a href="#installing"><img src="https://img.shields.io/badge/Linux-x86--64-6e5719" alt="Linux x86-64 packages" height="20"></a>
+  <a href="#first-launch-on-macos"><img src="https://img.shields.io/badge/macOS%20release-Developer%20ID%20%2B%20notarized-333333?logo=apple" alt="The macOS release app and CLI are Developer ID signed and notarized by Apple" height="20"></a>
   <a href="#macos-intel-or-apple-silicon"><img src="https://img.shields.io/badge/Homebrew-source%20install-FBB040?logo=homebrew" alt="Install the macOS app and CLI with Homebrew" height="20"></a>
   <br>
   <!-- Application components and integration -->
@@ -39,6 +44,20 @@
   <a href="https://github.com/fantuz/onetagger/issues"><img src="https://img.shields.io/github/issues/fantuz/onetagger?label=issues" alt="Open issues" height="20"></a>
   <a href="https://github.com/fantuz/onetagger/discussions"><img src="https://img.shields.io/badge/discussions-community-507269" alt="Community discussions" height="20"></a>
   <a href="SECURITY.md"><img src="https://img.shields.io/badge/security-policy-507269" alt="Security policy and vulnerability reporting" height="20"></a>
+  <br>
+  <!-- Formats, languages and safety -->
+  <a href="docs/SAFETY.md#tag-writes"><img src="https://img.shields.io/badge/formats-MP3_%7C_AIFF_%7C_WAV_%7C_FLAC_%7C_M4A_%7C_Ogg-365aa2" alt="Tag formats: MP3, AIFF, WAV, FLAC, M4A and Ogg" height="20"></a>
+  <a href="docs/localization.md"><img src="https://img.shields.io/badge/interface_languages-14-365aa2" alt="Interface in 14 languages" height="20"></a>
+  <a href="docs/SAFETY.md#tag-writes"><img src="https://img.shields.io/badge/tag_writes-staged_copy,_then_replace-2e7d32" alt="Tag writes go to a temporary copy that then replaces the file" height="20"></a>
+  <a href="docs/provider-api-capabilities.md"><img src="https://img.shields.io/badge/providers-request_capabilities-507269" alt="What each metadata provider offers" height="20"></a>
+  <br>
+  <!-- Toolchain and maintenance -->
+  <a href="rust-toolchain.toml"><img src="https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Ffantuz%2Fonetagger%2Fmaster%2Frust-toolchain.toml&amp;query=%24.toolchain.channel&amp;label=Rust%20toolchain&amp;color=555555&amp;logo=rust&amp;logoColor=white" alt="Pinned Rust toolchain" height="20"></a>
+  <a href="client/package.json"><img src="https://img.shields.io/github/package-json/dependency-version/fantuz/onetagger/dev/typescript?filename=client%2Fpackage.json&amp;logo=typescript&amp;logoColor=white&amp;label=TypeScript&amp;color=3178C6" alt="TypeScript version of the client" height="20"></a>
+  <a href=".github/dependabot.yml"><img src="https://img.shields.io/badge/Dependabot-weekly-025E8C?logo=dependabot&amp;logoColor=white" alt="Weekly Dependabot updates" height="20"></a>
+  <a href="https://github.com/fantuz/onetagger/graphs/commit-activity"><img src="https://img.shields.io/github/commit-activity/m/fantuz/onetagger" alt="Commit activity" height="20"></a>
+  <a href="https://fantuz.github.io/onetagger/"><img src="https://img.shields.io/website?url=https%3A%2F%2Ffantuz.github.io%2Fonetagger%2F&amp;label=website&amp;logo=github&amp;logoColor=white" alt="Project website" height="20"></a>
+  <a href="https://github.com/Marekkon5/onetagger"><img src="https://img.shields.io/badge/fork_of-Marekkon5%2Fonetagger-6e7781" alt="Fork of Marekkon5/onetagger" height="20"></a>
 </p>
 <!-- project-badges:end -->
 
@@ -220,6 +239,8 @@ Run both tools on the same computer. OneTagger writes the audio-file tags; the b
 ## Preview and tutorials
 
 https://user-images.githubusercontent.com/15169286/193469224-cbf3af71-f6d7-4ecd-bdbf-5a1dca2d99c8.mp4
+
+The [OneTagger guide](https://fantuz.github.io/onetagger/) for this fork covers finding the right remix, identifying an unfamiliar track, choosing a catalogue, adding personal tags and bringing the results into rekordbox Migration Helper. It is a static page: tag edits happen in the installed application.
 
 Visit the [upstream website](https://onetagger.github.io/) for tutorials and feature guides. The video shows the upstream interface; use this fork's release links above for maintained downloads.
 
