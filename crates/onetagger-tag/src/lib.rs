@@ -31,6 +31,28 @@ pub mod file_ops;
 pub static EXTENSIONS : [&'static str; 11] = ["mp3", "flac", "aif", "aiff", "m4a", 
     "mp4", "wav", "ogg", "opus", "spx", "oga"];
 
+/// True for a macOS AppleDouble companion (`._name`). A Mac writes one beside a
+/// file copied to another filesystem to keep Finder metadata, so `._Track.mp3`
+/// holds no audio despite its extension.
+pub fn is_apple_double(path: &std::path::Path) -> bool {
+    path.file_name().is_some_and(|name| name.as_encoded_bytes().starts_with(b"._"))
+}
+
+/// Leave AppleDouble companions out of a folder or playlist input and log how many were skipped.
+#[cfg(feature = "tag")]
+pub fn without_apple_double(files: impl IntoIterator<Item = PathBuf>, input: &dyn std::fmt::Display) -> Vec<PathBuf> {
+    let mut skipped = 0usize;
+    let files: Vec<PathBuf> = files.into_iter().filter(|path| {
+        let companion = is_apple_double(path);
+        skipped += usize::from(companion);
+        !companion
+    }).collect();
+    if skipped > 0 {
+        info!("Skipped {skipped} macOS AppleDouble file(s) (._*) in {input}");
+    }
+    files
+}
+
 #[cfg(feature = "tag")]
 pub enum Tag {
     FLAC(flac::FLACTag),
@@ -948,5 +970,31 @@ mod commit_tests {
         file.tag_mut().set_field(Field::Title, vec!["Spoken sample".into()], true);
         file.tag_mut().save_file(&path).unwrap();
         assert_eq!(Tag::load_file(&path, false).unwrap().tag().get_field(Field::Title).unwrap(), ["Spoken sample"]);
+    }
+}
+
+#[cfg(all(test, feature = "tag"))]
+mod apple_double_tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn only_names_starting_with_dot_underscore_are_apple_double() {
+        for path in ["._Track.mp3", "/music/Crate/._Track.flac", "._", "C:/Music/._Mix.WAV"] {
+            assert!(is_apple_double(Path::new(path)), "{path}");
+        }
+        for path in ["Track.mp3", ".Hidden.mp3", "Track._Remix.mp3", "/music/._Crate/Track.mp3", "_.mp3", ""] {
+            assert!(!is_apple_double(Path::new(path)), "{path}");
+        }
+        let kept = without_apple_double([PathBuf::from("a/._x.mp3"), PathBuf::from("a/x.mp3"), PathBuf::from("a/._y.flac")], &"a");
+        assert_eq!(kept, vec![PathBuf::from("a/x.mp3")]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn names_that_are_not_utf8_are_checked_by_bytes() {
+        use std::os::unix::ffi::OsStrExt;
+        assert!(is_apple_double(Path::new(std::ffi::OsStr::from_bytes(b"._\xff.mp3"))));
+        assert!(!is_apple_double(Path::new(std::ffi::OsStr::from_bytes(b"\xff._.mp3"))));
     }
 }

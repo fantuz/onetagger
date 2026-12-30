@@ -83,8 +83,9 @@ pub fn is_audio_file(path: &Path) -> bool {
 }
 
 /// Plain M3U entries are filesystem paths. Only file URIs have percent escapes.
+/// macOS AppleDouble companions (`._name`) are left out.
 pub fn get_files_from_m3u(m3u: &str, base_path: Option<PathBuf>) -> Vec<PathBuf> {
-    m3u.trim_start_matches('\u{feff}').split(['\r', '\n']).filter_map(|entry| {
+    let entries = m3u.trim_start_matches('\u{feff}').split(['\r', '\n']).filter_map(|entry| {
         if entry.trim().is_empty() || entry.starts_with('#') {
             return None;
         }
@@ -103,7 +104,8 @@ pub fn get_files_from_m3u(m3u: &str, base_path: Option<PathBuf>) -> Vec<PathBuf>
             return None;
         }
         Some(base_path.as_deref().unwrap_or(Path::new("")).join(entry))
-    }).collect()
+    });
+    onetagger_tag::without_apple_double(entries, &"a playlist")
 }
 
 /// Generate an M3U playlist without re-copying earlier paths for every entry.
@@ -180,5 +182,26 @@ mod tests {
         let ui = UIPlaylist { filename: "mix.m3u8".into(), format: PlaylistFormat::M3U, base_path: None,
             data: format!("data:audio/x-mpegurl;base64,{}", base64::engine::general_purpose::STANDARD.encode(exported)) };
         assert_eq!(ui.get_files().unwrap(), paths);
+    }
+
+    #[test]
+    fn apple_double_entries_are_skipped_from_host_and_uploaded_playlists() {
+        // macOS "._" companions keep Finder metadata, not audio (#133).
+        let root = std::env::current_dir().unwrap();
+        let companion = Url::from_file_path(root.join("Crate").join("._Track.mp3")).unwrap();
+        let entries = format!("#EXTM3U\r\n._Intro.mp3\r\nCrate/._Track.flac\r\n{companion}\r\n\
+            Crate/Track.mp3\r\n.Hidden.mp3\r\nTrack._Remix.wav\r\n{}\r\n", root.join("._Outro.aiff").display());
+        let expected = vec![root.join("Crate/Track.mp3"), root.join(".Hidden.mp3"), root.join("Track._Remix.wav")];
+        assert_eq!(get_files_from_m3u(&entries, Some(root.clone())), expected);
+        let upload = UIPlaylist { filename: "crate.m3u8".into(), format: PlaylistFormat::M3U, base_path: Some(root.clone()),
+            data: format!("data:audio/x-mpegurl;base64,{}", base64::engine::general_purpose::STANDARD.encode(&entries)) };
+        assert_eq!(upload.get_files().unwrap(), expected);
+        let host = std::env::temp_dir().join(format!("onetagger-playlist-apple-double-{}", std::process::id()));
+        std::fs::create_dir_all(&host).unwrap();
+        let playlist = host.join("crate.m3u");
+        std::fs::write(&playlist, "._Track.mp3\nTrack.mp3\n").unwrap();
+        let files = get_files_from_playlist_file(&playlist);
+        std::fs::remove_dir_all(&host).unwrap();
+        assert_eq!(files.unwrap(), vec![host.join("Track.mp3")]);
     }
 }
